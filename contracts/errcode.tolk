@@ -1,0 +1,6 @@
+const ERR_UNAUTHORIZED = 0x4d5270ad;
+const ERR_NOT_STARTED = 0x057a67ed;
+const ERR_PAUSED = 0x005a17ed;
+const ERR_GAME_ENDED = 0x000e2ded;
+const ERR_GAME_NOT_ENDED = 0x207e2ded;
+const ERR_VALUE_NOT_ENOUGH = 0x207e207e;
