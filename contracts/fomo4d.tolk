@@ -237,17 +237,17 @@ fun onInternalMessage(myBalance: int, msgValue: int, msgFull: cell, msgBody: sli
 // get methods are a means to conveniently read contract data using, for example, HTTP APIs
 // note that unlike in many other smart contract VMs, get methods cannot be called by other contracts
 
-get contractData(): (int, int, int, int, slice, int, int, int, int, slice, cell, cell) {
+get get_contract_data(): (int, int, int, int, slice, int, int, int, int, slice, cell, cell) {
     loadData();
     return (ctxId, ctxStartTime, ctxRewardPoolBalance, ctxLastBuyTime, ctxLastBuyerAddress, ctxLastBuyerClaimed, ctxAdminClaimed, ctxPaused, ctxTotalSupply, ctxAdminAddress, ctxContent, ctxJettonWalletCode);
 }
 
-get walletAddress(ownerAddress: slice) {
+get get_wallet_address(ownerAddress: slice) {
     loadData();
     return calculateUserJettonWalletAddress(ownerAddress, getMyAddress(), ctxJettonWalletCode);
 }
 
-get jettonData(): (int, int, slice, cell, cell) {
+get get_jetton_data(): (int, int, slice, cell, cell) {
     loadData();
     return (ctxTotalSupply, -1, ctxAdminAddress, ctxContent, ctxJettonWalletCode);
 }

@@ -269,7 +269,7 @@ fun onInternalMessage(myBalance: int, msgValue: int, inMsgFull: cell, inMsgBody:
   throw 0xffff;
 }
 
-get walletData(): (int, slice, slice, cell)  {
+get get_wallet_data(): (int, slice, slice, cell)  {
   loadData();
   return (ctxBalance, ctxOwnerAddress, ctxJettonMasterAddress, ctxJettonWalletCode);
 }
