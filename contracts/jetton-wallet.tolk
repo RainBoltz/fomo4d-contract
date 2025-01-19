@@ -38,7 +38,7 @@ fun loadData() {
   var ds = getContractData().beginParse();
 
   ctxBalance = ds.loadCoins();
-  ctxOwnerAddress = ds.loadAddress(32);
+  ctxOwnerAddress = ds.loadAddress();
   ctxJettonMasterAddress = ds.loadAddress();
   ctxJettonWalletCode = ds.loadRef();
 
@@ -77,7 +77,7 @@ fun sendTokens (inMsgBody: slice, senderAddress: slice, msgValue: int, fwdFee: i
   loadData();
   ctxBalance = ctxBalance - jettonAmount;
 
-  assert(equal_slices(ctxOwnerAddress, senderAddress), 705);
+  assert(isSliceBitsEqual(ctxOwnerAddress, senderAddress), 705);
   assert(ctxBalance >= 0, 706);
 
   val stateInit: cell = calculateJettonWalletStateInit(toOwnerAddress, ctxJettonMasterAddress, ctxJettonWalletCode);
@@ -96,7 +96,7 @@ fun sendTokens (inMsgBody: slice, senderAddress: slice, msgValue: int, fwdFee: i
   val msgBody = beginCell()
     .storeUint(OP_INTERNAL_TRANSFER, 32)
     .storeMessageQueryId(queryId)
-    .storeCoins(ctxJettonAmount)
+    .storeCoins(jettonAmount)
     .storeSlice(ctxOwnerAddress)
     .storeSlice(responseAddress)
     .storeCoins(forwardTonAmount)
@@ -105,15 +105,14 @@ fun sendTokens (inMsgBody: slice, senderAddress: slice, msgValue: int, fwdFee: i
 
   msg = msg.storeRef(msgBody);
   val fwdCount: int = forwardTonAmount ? 2 : 1;
-  throw_unless(709, msgValue >
-                     forwardTonAmount +
+  assert(msgValue > forwardTonAmount + fwdCount * fwdFee +
     // 3 messages: wal1->wal2,  wal2->owner, wal2->response
     // but last one is optional (it is ok if it fails)
-                     fwdCount * fwdFee +
-      (2 * GAS_CONSUMPTION + MIN_TONS_FOR_STORAGE));
-  // universal message send fee calculation may be activated here
-  // by using this instead of fwdFee
-  // msg_fwd_fee(to_wallet, msgBody, state_init, 15)
+      (2 * GAS_CONSUMPTION + MIN_TONS_FOR_STORAGE)
+    // universal message send fee calculation may be activated here
+    // by using this instead of fwdFee
+    // msg_fwd_fee(to_wallet, msgBody, state_init, 15)
+  , 709);
 
   sendRawMessage(msg.endCell(), 64); // revert on errors
   saveData();
@@ -141,9 +140,9 @@ fun receiveTokens (inMsgBody: slice, senderAddress: slice, myTonBalance: int, fw
   , 707);
   val forwardTonAmount: int = inMsgBody.loadCoins();
 
-  val tonBalanceBeforeMsg: int = my_ton_balance - msgValue;
-  val storageFee: int = MIN_TONS_FOR_STORAGE - min(ton_balance_before_msg, MIN_TONS_FOR_STORAGE);
-  msgValue -= (storage_fee + GAS_CONSUMPTION);
+  val tonBalanceBeforeMsg: int = myTonBalance - msgValue;
+  val storageFee: int = MIN_TONS_FOR_STORAGE - min(tonBalanceBeforeMsg, MIN_TONS_FOR_STORAGE);
+  msgValue -= (storageFee + GAS_CONSUMPTION);
   if(forwardTonAmount) {
     msgValue -= (forwardTonAmount + fwdFee);
     val eitherForwardPayload: slice = inMsgBody;
@@ -184,18 +183,18 @@ fun burnTokens (inMsgBody: slice, senderAddress: slice, msgValue: int, fwdFee: i
   // NOTE we can not allow fails in action phase since in that case there will be
   // no bounce. Thus check and throw in computation phase.
   loadData();
-  val query_id: int = inMsgBody.loadUint(64);
+  val queryId: int = inMsgBody.loadUint(64);
   val jettonAmount: int = inMsgBody.loadCoins();
   val responseAddress: slice = inMsgBody.loadAddress();
   // ignore custom payload
   // slice customPayload = inMsgBody.loadDict();
   ctxBalance = ctxBalance - jettonAmount;
-  assert(isSliceBitsEqual(ctxBalance, senderAddress), 705);
+  assert(isSliceBitsEqual(ctxOwnerAddress, senderAddress), 705);
   assert(ctxBalance >= 0, 706);
   assert(msgValue > fwdFee + 2 * GAS_CONSUMPTION, 707);
 
   val msgBody = beginCell()
-      .storeUint(OP_BURN_NOTIFICATION, 32)
+      .storeUint(OP_CLAIM, 32)
       .storeMessageQueryId(queryId)
       .storeCoins(jettonAmount)
       .storeSlice(ctxOwnerAddress)
@@ -234,7 +233,7 @@ fun onInternalMessage(myBalance: int, msgValue: int, inMsgFull: cell, inMsgBody:
     return;
   }
 
-  var cs: slice = msgFull.beginParse();
+  var cs: slice = inMsgFull.beginParse();
   val flags = cs.loadMessageFlags();
   if (isMessageBounced(flags)) {
     onBounce(inMsgBody);
@@ -248,7 +247,7 @@ fun onInternalMessage(myBalance: int, msgValue: int, inMsgFull: cell, inMsgBody:
   cs.loadCoins(); // skip ihr_fee
   val fwdFee: int = mulDivFloor(cs.loadCoins(), 3, 2); // we use message fwd_fee for estimation of forward_payload costs
 
-  val op = msgBody.loadMessageOp(); // by convention, the first 32 bits of incoming message is the op
+  val op = inMsgBody.loadMessageOp(); // by convention, the first 32 bits of incoming message is the op
   loadData(); // here we populate the storage variables
 
   if (op == OP_TRANSFER) { // outgoing transfer

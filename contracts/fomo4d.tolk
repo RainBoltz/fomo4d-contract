@@ -1,5 +1,6 @@
 import "params.tolk"
 import "opcode.tolk"
+import "errcode.tolk"
 import "helpers.tolk"
 
 // storage scheme
@@ -140,7 +141,7 @@ fun onInternalMessage(myBalance: int, msgValue: int, msgFull: cell, msgBody: sli
         return;
     }
 
-    if (op == OP_CLAIM) {
+    if (op == OP_CLAIM) { // actually this is burn tokens
         // check if the game is ended
         assert(currentTime >= ctxLastBuyTime + DURATION_UNTIL_END, ERR_GAME_NOT_ENDED);
 
@@ -152,14 +153,14 @@ fun onInternalMessage(myBalance: int, msgValue: int, msgFull: cell, msgBody: sli
             // calculate reward
             val otherRewards: int = mulDivFloor(ctxRewardPoolBalance, LAST_BUYER_PERCENTAGE + ALL_OTHERS_PERCENTAGE, 100);
             val rewards: int = getMyOriginalBalance() - otherRewards;
-            var msg = begin_cell()
-                        .store_uint(0x10, 6) // nobounce - int_msg_info$0 ihr_disabled:Bool bounce:Bool bounced:Bool src:MsgAddress -> 011000
-                        .store_slice(senderAddress)
-                        .store_coins(rewards)
-                        .store_uint(0, 1 + 4 + 4 + 64 + 32 + 1 + 1)
-                        .store_uint(OP_REWARD, 32)
-                        .store_uint(queryId, 64);
-            send_raw_message(msg.end_cell(), 2 + 64);
+            var msg = beginCell()
+                        .storeUint(0x10, 6) // nobounce - int_msg_info$0 ihr_disabled:Bool bounce:Bool bounced:Bool src:MsgAddress -> 011000
+                        .storeSlice(senderAddress)
+                        .storeCoins(rewards)
+                        .storeUint(0, 1 + 4 + 4 + 64 + 32 + 1 + 1)
+                        .storeMessageOp(OP_REWARD)
+                        .storeMessageQueryId(queryId);
+            sendRawMessage(msg.endCell(), 2 + 64);
             
             return;
         }
@@ -171,14 +172,14 @@ fun onInternalMessage(myBalance: int, msgValue: int, msgFull: cell, msgBody: sli
 
             // calculate reward
             val rewards: int = mulDivFloor(ctxRewardPoolBalance, LAST_BUYER_PERCENTAGE, 100);
-            var msg = begin_cell()
-                        .store_uint(0x10, 6) // nobounce - int_msg_info$0 ihr_disabled:Bool bounce:Bool bounced:Bool src:MsgAddress -> 011000
-                        .store_slice(senderAddress)
-                        .store_coins(rewards)
-                        .store_uint(0, 1 + 4 + 4 + 64 + 32 + 1 + 1)
-                        .store_uint(OP_REWARD, 32)
-                        .store_uint(queryId, 64);
-            send_raw_message(msg.end_cell(), 2 + 64);
+            var msg = beginCell()
+                        .storeUint(0x10, 6) // nobounce - int_msg_info$0 ihr_disabled:Bool bounce:Bool bounced:Bool src:MsgAddress -> 011000
+                        .storeSlice(senderAddress)
+                        .storeCoins(rewards)
+                        .storeUint(0, 1 + 4 + 4 + 64 + 32 + 1 + 1)
+                        .storeMessageOp(OP_REWARD)
+                        .storeMessageQueryId(queryId);
+            sendRawMessage(msg.endCell(), 2 + 64);
             
             return;
         }
@@ -194,14 +195,14 @@ fun onInternalMessage(myBalance: int, msgValue: int, msgFull: cell, msgBody: sli
 
         val responseAddress = msgBody.loadAddress();
         if (responseAddress.preloadUint(2) != 0) {
-            var msg = begin_cell()
-                    .store_uint(0x10, 6) // nobounce - int_msg_info$0 ihr_disabled:Bool bounce:Bool bounced:Bool src:MsgAddress -> 011000
-                    .store_slice(responseAddress)
-                    .store_coins(rewards)
-                    .store_uint(0, 1 + 4 + 4 + 64 + 32 + 1 + 1)
-                    .store_uint(OP_REWARD, 32)
-                    .store_uint(queryId, 64);
-            send_raw_message(msg.end_cell(), 2 + 64);
+            var msg = beginCell()
+                    .storeUint(0x10, 6) // nobounce - int_msg_info$0 ihr_disabled:Bool bounce:Bool bounced:Bool src:MsgAddress -> 011000
+                    .storeSlice(responseAddress)
+                    .storeCoins(rewards)
+                    .storeUint(0, 1 + 4 + 4 + 64 + 32 + 1 + 1)
+                    .storeMessageOp(OP_REWARD)
+                    .storeMessageQueryId(queryId);
+            sendRawMessage(msg.endCell(), 2 + 64);
         }
         return;
     }
