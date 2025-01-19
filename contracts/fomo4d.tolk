@@ -223,7 +223,7 @@ fun onInternalMessage(myBalance: int, msgValue: int, msgFull: cell, msgBody: sli
         return;
     }
 
-    if (op == OP_FORCE_RESUME) { // resume system
+    if (op == OP_SYSTEM_RESUME) { // resume system
         // only admin can resume
         assert(isSliceBitsEqual(senderAddress, ctxAdminAddress), ERR_UNAUTHORIZED);
         ctxPaused = FALSE;
