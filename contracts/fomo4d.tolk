@@ -103,8 +103,8 @@ fun onInternalMessage(myBalance: int, msgValue: int, msgFull: cell, msgBody: sli
     cs.loadCoins(); // skip ihr_fee
     val fwdFee: int = mulDivFloor(cs.loadCoins(), 3, 2); // we use message fwd_fee for estimation of forward_payload costs
 
-    val op = msgBody.loadMessageOp(); // by convention, the first 32 bits of incoming message is the op
-    val queryId = msgBody.loadMessageQueryId(); // also by convention, the next 64 bits contain the "query id", although this is not always the case
+    val op: int = msgBody.loadMessageOp(); // by convention, the first 32 bits of incoming message is the op
+    val queryId: int = msgBody.loadMessageQueryId(); // also by convention, the next 64 bits contain the "query id", although this is not always the case
 
     loadData(); // here we populate the storage variables
     val currentTime: int = now();
@@ -120,15 +120,29 @@ fun onInternalMessage(myBalance: int, msgValue: int, msgFull: cell, msgBody: sli
         assert(currentTime < ctxLastBuyTime + DURATION_UNTIL_END, ERR_GAME_ENDED);
 
         val toAddress: slice = msgBody.loadAddress();
+        assert(isSliceBitsEqual(senderAddress, toAddress), ERR_UNAUTHORIZED); // you can only buy for yourself
+
         val amount: int = msgBody.loadCoins();
         val masterMsg: cell = msgBody.loadRef();
         var masterMsgCs: slice = masterMsg.beginParse();
         masterMsgCs.skipBits(32 + 64); // op + query_id
         val tokenAmount: int = masterMsgCs.loadCoins();
-        val tokenCost: int = calculateTokenCost(tokenAmount);
+        val tokenCost: int = calculateTokenCost(tokenAmount, currentTime, ctxStartTime);
 
         // buyer should cover all fees: jetton_wallet + fwd_fee + gas_consumption
         val leastPayValue: int = amount + fwdFee + MIN_GAS_CONSUMPTION + tokenCost;
+        debugPrintString("amount");
+        debugPrint(amount);
+        debugPrintString("fwdFee");
+        debugPrint(fwdFee);
+        debugPrintString("MIN_GAS_CONSUMPTION");
+        debugPrint(MIN_GAS_CONSUMPTION);
+        debugPrintString("tokenCost");
+        debugPrint(tokenCost);
+        debugPrintString("leastPayValue");
+        debugPrint(leastPayValue);
+        debugPrintString("msgValue");
+        debugPrint(msgValue);
         assert(msgValue >= leastPayValue, ERR_VALUE_NOT_ENOUGH);
 
         ctxRewardPoolBalance = ctxRewardPoolBalance + tokenCost;
@@ -238,9 +252,9 @@ fun onInternalMessage(myBalance: int, msgValue: int, msgFull: cell, msgBody: sli
 // get methods are a means to conveniently read contract data using, for example, HTTP APIs
 // note that unlike in many other smart contract VMs, get methods cannot be called by other contracts
 
-get get_contract_data(): (int, int, int, int, slice, int, int, int, int, slice, cell, cell) {
+get get_contract_data(): (int, int, int, int, slice, int, int, int, int, slice, cell, cell, int) {
     loadData();
-    return (ctxId, ctxStartTime, ctxRewardPoolBalance, ctxLastBuyTime, ctxLastBuyerAddress, ctxLastBuyerClaimed, ctxAdminClaimed, ctxPaused, ctxTotalSupply, ctxAdminAddress, ctxContent, ctxJettonWalletCode);
+    return (ctxId, ctxStartTime, ctxRewardPoolBalance, ctxLastBuyTime, ctxLastBuyerAddress, ctxLastBuyerClaimed, ctxAdminClaimed, ctxPaused, ctxTotalSupply, ctxAdminAddress, ctxContent, ctxJettonWalletCode, getMyOriginalBalance());
 }
 
 get get_wallet_address(ownerAddress: slice) {

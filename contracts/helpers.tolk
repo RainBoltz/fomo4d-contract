@@ -2,14 +2,14 @@ import "params.tolk"
 
 // fomo4d
 @inline
-fun calculateTokenPrice(currentTime: int): int {
-    if(currentTime > TIME_THRESHOLD_4) {
+fun calculateTokenPrice(timeDelta: int): int {
+    if(timeDelta > TIME_THRESHOLD_4) {
         return PHASE_4_PRICE;
-    } else if(currentTime > TIME_THRESHOLD_3) {
+    } else if(timeDelta > TIME_THRESHOLD_3) {
         return PHASE_3_PRICE;
-    } else if(currentTime > TIME_THRESHOLD_2) {
+    } else if(timeDelta > TIME_THRESHOLD_2) {
         return PHASE_2_PRICE;
-    } else if(currentTime > TIME_THRESHOLD_1) {
+    } else if(timeDelta > TIME_THRESHOLD_1) {
         return PHASE_1_PRICE;
     } else {
         return PHASE_0_PRICE;
@@ -17,8 +17,8 @@ fun calculateTokenPrice(currentTime: int): int {
 }
 
 @inline
-fun calculateTokenCost(tokenAmount: int): int {
-    return calculateTokenPrice(now()) * tokenAmount;
+fun calculateTokenCost(tokenAmount: int, currentTime: int, startTime: int): int {
+    return calculateTokenPrice(currentTime - startTime) * tokenAmount;
 }
 
 // jetton

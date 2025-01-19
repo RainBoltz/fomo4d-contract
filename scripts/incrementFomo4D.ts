@@ -1,5 +1,5 @@
 import { Address, toNano } from '@ton/core';
-import { Fomo4D } from '../wrappers/Fomo4D';
+import { Fomo4D } from '../wrappers/Fomo4d';
 import { NetworkProvider, sleep } from '@ton/blueprint';
 
 export async function run(provider: NetworkProvider, args: string[]) {
