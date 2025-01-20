@@ -81,7 +81,7 @@ fun mintTokens(toAddress: slice, amount: int, masterMsg: cell) {
             .storeRef(masterMsg)
             .endCell();
 
-    sendRawMessage(msg, 1); // pay transfer fees separately, revert on errors
+    sendRawMessage(msg, SEND_MODE_PAY_FEES_SEPARATELY); // pay transfer fees separately, revert on errors
 }
 
 // onInternalMessage is the main entrypoint; it's called when a contract receives an internal message from other contracts
@@ -131,18 +131,18 @@ fun onInternalMessage(myBalance: int, msgValue: int, msgFull: cell, msgBody: sli
 
         // buyer should cover all fees: jetton_wallet + fwd_fee + gas_consumption
         val leastPayValue: int = amount + fwdFee + MIN_GAS_CONSUMPTION + tokenCost;
-        debugPrintString("amount");
-        debugPrint(amount);
-        debugPrintString("fwdFee");
-        debugPrint(fwdFee);
-        debugPrintString("MIN_GAS_CONSUMPTION");
-        debugPrint(MIN_GAS_CONSUMPTION);
-        debugPrintString("tokenCost");
-        debugPrint(tokenCost);
-        debugPrintString("leastPayValue");
-        debugPrint(leastPayValue);
-        debugPrintString("msgValue");
-        debugPrint(msgValue);
+        // debugPrintString("amount");
+        // debugPrint(amount);
+        // debugPrintString("fwdFee");
+        // debugPrint(fwdFee);
+        // debugPrintString("MIN_GAS_CONSUMPTION");
+        // debugPrint(MIN_GAS_CONSUMPTION);
+        // debugPrintString("tokenCost");
+        // debugPrint(tokenCost);
+        // debugPrintString("leastPayValue");
+        // debugPrint(leastPayValue);
+        // debugPrintString("msgValue");
+        // debugPrint(msgValue);
         assert(msgValue >= leastPayValue, ERR_VALUE_NOT_ENOUGH);
 
         ctxRewardPoolBalance = ctxRewardPoolBalance + tokenCost;
@@ -174,7 +174,7 @@ fun onInternalMessage(myBalance: int, msgValue: int, msgFull: cell, msgBody: sli
                         .storeUint(0, 1 + 4 + 4 + 64 + 32 + 1 + 1)
                         .storeMessageOp(OP_REWARD)
                         .storeMessageQueryId(queryId);
-            sendRawMessage(msg.endCell(), 2 + 64);
+            sendRawMessage(msg.endCell(), SEND_MODE_IGNORE_ERRORS + SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
             
             return;
         }
@@ -193,7 +193,7 @@ fun onInternalMessage(myBalance: int, msgValue: int, msgFull: cell, msgBody: sli
                         .storeUint(0, 1 + 4 + 4 + 64 + 32 + 1 + 1)
                         .storeMessageOp(OP_REWARD)
                         .storeMessageQueryId(queryId);
-            sendRawMessage(msg.endCell(), 2 + 64);
+            sendRawMessage(msg.endCell(), SEND_MODE_IGNORE_ERRORS + SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
             
             return;
         }
@@ -216,7 +216,7 @@ fun onInternalMessage(myBalance: int, msgValue: int, msgFull: cell, msgBody: sli
                     .storeUint(0, 1 + 4 + 4 + 64 + 32 + 1 + 1)
                     .storeMessageOp(OP_REWARD)
                     .storeMessageQueryId(queryId);
-            sendRawMessage(msg.endCell(), 2 + 64);
+            sendRawMessage(msg.endCell(), SEND_MODE_IGNORE_ERRORS + SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
         }
         return;
     }
@@ -235,6 +235,14 @@ fun onInternalMessage(myBalance: int, msgValue: int, msgFull: cell, msgBody: sli
         assert(isSliceBitsEqual(senderAddress, ctxAdminAddress), ERR_UNAUTHORIZED);
         ctxPaused = TRUE;
         saveData();
+        var msg = beginCell()
+                .storeUint(0x10, 6) // nobounce - int_msg_info$0 ihr_disabled:Bool bounce:Bool bounced:Bool src:MsgAddress -> 011000
+                .storeSlice(senderAddress)
+                .storeCoins(0)
+                .storeUint(0, 1 + 4 + 4 + 64 + 32 + 1 + 1)
+                .storeMessageOp(OP_EXCESSES)
+                .storeMessageQueryId(queryId);
+        sendRawMessage(msg.endCell(), SEND_MODE_IGNORE_ERRORS + SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
         return;
     }
 
@@ -243,6 +251,14 @@ fun onInternalMessage(myBalance: int, msgValue: int, msgFull: cell, msgBody: sli
         assert(isSliceBitsEqual(senderAddress, ctxAdminAddress), ERR_UNAUTHORIZED);
         ctxPaused = FALSE;
         saveData();
+        var msg = beginCell()
+                .storeUint(0x10, 6) // nobounce - int_msg_info$0 ihr_disabled:Bool bounce:Bool bounced:Bool src:MsgAddress -> 011000
+                .storeSlice(senderAddress)
+                .storeCoins(0)
+                .storeUint(0, 1 + 4 + 4 + 64 + 32 + 1 + 1)
+                .storeMessageOp(OP_EXCESSES)
+                .storeMessageQueryId(queryId);
+        sendRawMessage(msg.endCell(), SEND_MODE_IGNORE_ERRORS + SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
         return;
     }
 
@@ -264,5 +280,6 @@ get get_wallet_address(ownerAddress: slice) {
 
 get get_jetton_data(): (int, int, slice, cell, cell) {
     loadData();
-    return (ctxTotalSupply, -1, ctxAdminAddress, ctxContent, ctxJettonWalletCode);
+    val mintable = now() < ctxLastBuyTime + DURATION_UNTIL_END;
+    return (ctxTotalSupply, mintable, ctxAdminAddress, ctxContent, ctxJettonWalletCode);
 }

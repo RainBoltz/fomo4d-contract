@@ -1,7 +1,7 @@
 import { Address, beginCell, Cell, Contract, contractAddress, ContractProvider, Sender, SendMode, toNano } from '@ton/core';
 import { parseExcessReturnOptions, parseNotifyOptions, SendTransferOptions } from './common/types';
 import { storeJettonMintMessage } from './jetton/mint-message';
-import { OP_CLAIM } from './common/opcodes';
+import { OP_CLAIM, OP_SYSTEM_PAUSE, OP_SYSTEM_RESUME } from './common/opcodes';
 
 
 export type Fomo4dConfig = {
@@ -98,6 +98,28 @@ export class Fomo4d implements Contract {
         })
     }
 
+    async sendPause(provider: ContractProvider, sender: Sender) {
+        await provider.internal(sender, {
+            value: toNano('0.01'),
+            bounce: true,
+            body: beginCell()
+                .storeUint(OP_SYSTEM_PAUSE, 32)
+                .storeUint(0, 64)
+                .endCell(),
+        })
+    }
+
+    async sendResume(provider: ContractProvider, sender: Sender) {
+        await provider.internal(sender, {
+            value: toNano('0.01'),
+            bounce: true,
+            body: beginCell()
+                .storeUint(OP_SYSTEM_RESUME, 32)
+                .storeUint(0, 64)
+                .endCell(),
+        })
+    }
+
     async getContractData(provider: ContractProvider) {
         const result = await provider.get('get_contract_data', []);
         // read (int, int, int, int, slice, int, int, int, int, slice, cell, cell, int)
@@ -134,8 +156,8 @@ export class Fomo4d implements Contract {
         };
     }
 
-    async getWalletAddress(provider: ContractProvider): Promise<Address> {
-        const result = await provider.get('get_wallet_address', []);
+    async getWalletAddress(provider: ContractProvider, address: Address): Promise<Address> {
+        const result = await provider.get('get_wallet_address', [{ type: 'slice', cell: beginCell().storeAddress(address).endCell() }]);
         // represent address:slice
 
         return result.stack.readAddress();

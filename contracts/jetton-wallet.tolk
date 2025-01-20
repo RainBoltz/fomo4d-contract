@@ -2,25 +2,7 @@
 import "helpers.tolk"
 import "opcode.tolk"
 
-/*
-
-NOTE that this tokens can be transferred within the same workchain.
-
-This is suitable for most tokens, if you need tokens transferable between workchains there are two solutions:
-
-1) use more expensive but universal function to calculate message forward fee for arbitrary destination (see `misc/forward-fee-calc.cs`)
-
-2) use token holder proxies in target workchain (that way even 'non-universal' token can be used from any workchain)
-
-*/
-
 const MIN_TONS_FOR_STORAGE = 10000000; // 0.01 TON
-// Note that 2 * gas_consumptions is expected to be able to cover fees on both wallets (sender and receiver)
-// and also constant fees on inter-wallet interaction, in particular fwd fee on state_init transfer
-// that means that you need to reconsider this fee when:
-// a) jetton logic become more gas-heavy
-// b) jetton-wallet code (sent with inter-wallet message) become larger or smaller
-// c) global fee changes / different workchain
 const GAS_CONSUMPTION = 1500000; // 0.015 TON
 
 /*
@@ -94,7 +76,7 @@ fun sendTokens (inMsgBody: slice, senderAddress: slice, msgValue: int, fwdFee: i
     .storeUint(4 + 2 + 1, 1 + 4 + 4 + 64 + 32 + 1 + 1 + 1)
     .storeRef(stateInit);
   val msgBody = beginCell()
-    .storeUint(OP_INTERNAL_TRANSFER, 32)
+    .storeMessageOp(OP_INTERNAL_TRANSFER)
     .storeMessageQueryId(queryId)
     .storeCoins(jettonAmount)
     .storeSlice(ctxOwnerAddress)
@@ -114,7 +96,7 @@ fun sendTokens (inMsgBody: slice, senderAddress: slice, msgValue: int, fwdFee: i
     // msg_fwd_fee(to_wallet, msgBody, state_init, 15)
   , 709);
 
-  sendRawMessage(msg.endCell(), 64); // revert on errors
+  sendRawMessage(msg.endCell(), SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE); // revert on errors
   saveData();
 }
 
@@ -148,7 +130,7 @@ fun receiveTokens (inMsgBody: slice, senderAddress: slice, myTonBalance: int, fw
     val eitherForwardPayload: slice = inMsgBody;
 
     val msgBody = beginCell()
-        .storeUint(OP_TRANSFER_NOTIFICATION, 32)
+        .storeMessageOp(OP_TRANSFER_NOTIFICATION)
         .storeMessageQueryId(queryId)
         .storeCoins(jettonAmount)
         .storeSlice(fromAddress)
@@ -162,7 +144,7 @@ fun receiveTokens (inMsgBody: slice, senderAddress: slice, myTonBalance: int, fw
       .storeUint(1, 1 + 4 + 4 + 64 + 32 + 1 + 1)
       .storeRef(msgBody);
 
-    sendRawMessage(msg.endCell(), 1);
+    sendRawMessage(msg.endCell(), SEND_MODE_PAY_FEES_SEPARATELY);
   }
 
   if ((responseAddress.preloadUint(2) != 0) & (msgValue > 0)) {
@@ -171,9 +153,9 @@ fun receiveTokens (inMsgBody: slice, senderAddress: slice, myTonBalance: int, fw
       .storeSlice(responseAddress)
       .storeCoins(msgValue)
       .storeUint(0, 1 + 4 + 4 + 64 + 32 + 1 + 1)
-      .storeUint(OP_EXCESSES, 32)
+      .storeMessageOp(OP_EXCESSES)
       .storeMessageQueryId(queryId);
-    sendRawMessage(msg.endCell(), 2);
+    sendRawMessage(msg.endCell(), SEND_MODE_PAY_FEES_SEPARATELY);
   }
 
   saveData();
@@ -194,7 +176,7 @@ fun burnTokens (inMsgBody: slice, senderAddress: slice, msgValue: int, fwdFee: i
   assert(msgValue > fwdFee + 2 * GAS_CONSUMPTION, 707);
 
   val msgBody = beginCell()
-      .storeUint(OP_CLAIM, 32)
+      .storeMessageOp(OP_CLAIM) // to replace OP_BURN_NOTIFICATION
       .storeMessageQueryId(queryId)
       .storeCoins(jettonAmount)
       .storeSlice(ctxOwnerAddress)
@@ -208,7 +190,7 @@ fun burnTokens (inMsgBody: slice, senderAddress: slice, msgValue: int, fwdFee: i
     .storeUint(1, 1 + 4 + 4 + 64 + 32 + 1 + 1)
     .storeRef(msgBody);
 
-  sendRawMessage(msg.endCell(), 64);
+  sendRawMessage(msg.endCell(), SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
 
   saveData();
 }
@@ -221,7 +203,7 @@ fun onBounce (inMsgBody: slice) {
   val op: int = inMsgBody.loadMessageOp();
   assert((op == OP_INTERNAL_TRANSFER) || (op == OP_BURN_NOTIFICATION), 709);
 
-  val queryId: int = inMsgBody.loadMessageQueryId();
+  inMsgBody.loadMessageQueryId(); // skip queryId
   val jettonAmount: int = inMsgBody.loadCoins();
   ctxBalance = ctxBalance + jettonAmount;
 
