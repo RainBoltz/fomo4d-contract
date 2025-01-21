@@ -122,8 +122,8 @@ export class Fomo4d implements Contract {
 
     async getContractData(provider: ContractProvider) {
         const result = await provider.get('get_contract_data', []);
-        // read (int, int, int, int, slice, int, int, int, int, slice, cell, cell, int)
-        // represent (ctxId, ctxStartTime, ctxRewardPoolBalance, ctxLastBuyTime, ctxLastBuyerAddress, ctxLastBuyerClaimed, ctxAdminClaimed, ctxPaused, ctxTotalSupply, ctxAdminAddress, ctxContent, ctxJettonWalletCode, myOriginalBalance);
+        // read (int, int, int, int, slice, int, int, int, int, slice, cell, cell)
+        // represent (ctxId, ctxStartTime, ctxRewardPoolBalance, ctxLastBuyTime, ctxLastBuyerAddress, ctxLastBuyerClaimed, ctxAdminClaimed, ctxPaused, ctxTotalSupply, ctxAdminAddress, ctxContent, ctxJettonWalletCode);
 
         const id = result.stack.readNumber();
         const startTime = result.stack.readNumber();
@@ -137,7 +137,6 @@ export class Fomo4d implements Contract {
         const adminAddress = result.stack.readAddress();
         const content = result.stack.readCell();
         const jettonWalletCode = result.stack.readCell();
-        const myOriginalBalance = result.stack.readBigNumber();
 
         return {
             id,
@@ -152,8 +151,14 @@ export class Fomo4d implements Contract {
             adminAddress,
             content,
             jettonWalletCode,
-            balance: myOriginalBalance
         };
+    }
+
+    async getBalance(provider: ContractProvider): Promise<bigint> {
+        const result = await provider.get('balance', []);
+        // represent int
+
+        return result.stack.readBigNumber();
     }
 
     async getWalletAddress(provider: ContractProvider, address: Address): Promise<Address> {

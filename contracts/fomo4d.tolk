@@ -131,18 +131,18 @@ fun onInternalMessage(myBalance: int, msgValue: int, msgFull: cell, msgBody: sli
 
         // buyer should cover all fees: jetton_wallet + fwd_fee + gas_consumption
         val leastPayValue: int = amount + fwdFee + MIN_GAS_CONSUMPTION + tokenCost;
-        // debugPrintString("amount");
-        // debugPrint(amount);
-        // debugPrintString("fwdFee");
-        // debugPrint(fwdFee);
-        // debugPrintString("MIN_GAS_CONSUMPTION");
-        // debugPrint(MIN_GAS_CONSUMPTION);
-        // debugPrintString("tokenCost");
-        // debugPrint(tokenCost);
-        // debugPrintString("leastPayValue");
-        // debugPrint(leastPayValue);
-        // debugPrintString("msgValue");
-        // debugPrint(msgValue);
+        // // debugPrintString("amount");
+        // // debugPrint(amount);
+        // // debugPrintString("fwdFee");
+        // // debugPrint(fwdFee);
+        // // debugPrintString("MIN_GAS_CONSUMPTION");
+        // // debugPrint(MIN_GAS_CONSUMPTION);
+        // // debugPrintString("tokenCost");
+        // // debugPrint(tokenCost);
+        // // debugPrintString("leastPayValue");
+        // // debugPrint(leastPayValue);
+        // // debugPrintString("msgValue");
+        // // debugPrint(msgValue);
         assert(msgValue >= leastPayValue, ERR_VALUE_NOT_ENOUGH);
 
         ctxRewardPoolBalance = ctxRewardPoolBalance + tokenCost;
@@ -159,24 +159,33 @@ fun onInternalMessage(myBalance: int, msgValue: int, msgFull: cell, msgBody: sli
         // check if the game is ended
         assert(currentTime >= ctxLastBuyTime + DURATION_UNTIL_END, ERR_GAME_NOT_ENDED);
 
-        // if this is admin
-        if(!ctxAdminClaimed && isSliceBitsEqual(senderAddress, ctxAdminAddress)) {
+        // if admin has not claimed, first claimer will claim for admin :p
+        if(!ctxAdminClaimed) {
             ctxAdminClaimed = TRUE;
             saveData();
 
             // calculate reward
-            val otherRewards: int = mulDivFloor(ctxRewardPoolBalance, LAST_BUYER_PERCENTAGE + ALL_OTHERS_PERCENTAGE, 100);
-            val rewards: int = getMyOriginalBalance() - otherRewards;
+            val otherRewards: int = mulDivCeil(ctxRewardPoolBalance, LAST_BUYER_PERCENTAGE + ALL_OTHERS_PERCENTAGE, 100);
+            val rewards: int = getMyOriginalBalance() - otherRewards - RESERVE_VALUE;
+
+            // debugPrintString("[admin_claim]");
+            // debugPrintString("ctxRewardPoolBalance");
+            // debugPrint(ctxRewardPoolBalance);
+            // debugPrintString("otherRewards");
+            // debugPrint(otherRewards);
+            // debugPrintString("my balance");
+            // debugPrint(getMyOriginalBalance());
+            // debugPrintString("rewards");
+            // debugPrint(rewards);
+
             var msg = beginCell()
                         .storeUint(0x10, 6) // nobounce - int_msg_info$0 ihr_disabled:Bool bounce:Bool bounced:Bool src:MsgAddress -> 011000
-                        .storeSlice(senderAddress)
+                        .storeSlice(ctxAdminAddress)
                         .storeCoins(rewards)
                         .storeUint(0, 1 + 4 + 4 + 64 + 32 + 1 + 1)
                         .storeMessageOp(OP_REWARD)
                         .storeMessageQueryId(queryId);
-            sendRawMessage(msg.endCell(), SEND_MODE_IGNORE_ERRORS + SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
-            
-            return;
+            sendRawMessage(msg.endCell(), SEND_MODE_IGNORE_ERRORS);
         }
 
         // if this is the last buyer
@@ -184,17 +193,26 @@ fun onInternalMessage(myBalance: int, msgValue: int, msgFull: cell, msgBody: sli
             ctxLastBuyerClaimed = TRUE;
             saveData();
 
+            // debugPrintString("[last_buyer_claimed]");
+            // debugPrintString("my balance");
+            // debugPrint(getMyOriginalBalance());
+
             // calculate reward
             val rewards: int = mulDivFloor(ctxRewardPoolBalance, LAST_BUYER_PERCENTAGE, 100);
             var msg = beginCell()
                         .storeUint(0x10, 6) // nobounce - int_msg_info$0 ihr_disabled:Bool bounce:Bool bounced:Bool src:MsgAddress -> 011000
-                        .storeSlice(senderAddress)
+                        .storeSlice(ctxLastBuyerAddress)
                         .storeCoins(rewards)
                         .storeUint(0, 1 + 4 + 4 + 64 + 32 + 1 + 1)
                         .storeMessageOp(OP_REWARD)
                         .storeMessageQueryId(queryId);
-            sendRawMessage(msg.endCell(), SEND_MODE_IGNORE_ERRORS + SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
+            sendRawMessage(msg.endCell(), SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
             
+            // debugPrintString("ctxRewardPoolBalance");
+            // debugPrint(ctxRewardPoolBalance);
+            // debugPrintString("rewards");
+            // debugPrint(rewards);
+        
             return;
         }
         
@@ -205,10 +223,22 @@ fun onInternalMessage(myBalance: int, msgValue: int, msgFull: cell, msgBody: sli
         
         // calculate reward
         val distributableRewards: int = mulDivFloor(ctxRewardPoolBalance, ALL_OTHERS_PERCENTAGE, 100);
-        val rewards = mulDivFloor(jettonAmount, distributableRewards, ctxTotalSupply);
+        val rewards = mulDivFloor(distributableRewards, jettonAmount, ctxTotalSupply);
+        // debugPrintString("ctxRewardPoolBalance");
+        // debugPrint(ctxRewardPoolBalance);
+        // debugPrintString("distributableRewards");
+        // debugPrint(distributableRewards);
+        // debugPrintString("jettonAmount");
+        // debugPrint(jettonAmount);
+        // debugPrintString("ctxTotalSupply");
+        // debugPrint(ctxTotalSupply);
+        // debugPrintString("rewards");
+        // debugPrint(rewards);
+        // debugPrintString("my balance");
+        // debugPrint(getMyOriginalBalance());
 
         val responseAddress = msgBody.loadAddress();
-        if (responseAddress.preloadUint(2) != 0) {
+        if (responseAddress.preloadUint(2) != 0) { // maybe there are dumb dumbs that doesn't want reward
             var msg = beginCell()
                     .storeUint(0x10, 6) // nobounce - int_msg_info$0 ihr_disabled:Bool bounce:Bool bounced:Bool src:MsgAddress -> 011000
                     .storeSlice(responseAddress)
@@ -268,9 +298,13 @@ fun onInternalMessage(myBalance: int, msgValue: int, msgFull: cell, msgBody: sli
 // get methods are a means to conveniently read contract data using, for example, HTTP APIs
 // note that unlike in many other smart contract VMs, get methods cannot be called by other contracts
 
-get get_contract_data(): (int, int, int, int, slice, int, int, int, int, slice, cell, cell, int) {
+get get_contract_data(): (int, int, int, int, slice, int, int, int, int, slice, cell, cell) {
     loadData();
-    return (ctxId, ctxStartTime, ctxRewardPoolBalance, ctxLastBuyTime, ctxLastBuyerAddress, ctxLastBuyerClaimed, ctxAdminClaimed, ctxPaused, ctxTotalSupply, ctxAdminAddress, ctxContent, ctxJettonWalletCode, getMyOriginalBalance());
+    return (ctxId, ctxStartTime, ctxRewardPoolBalance, ctxLastBuyTime, ctxLastBuyerAddress, ctxLastBuyerClaimed, ctxAdminClaimed, ctxPaused, ctxTotalSupply, ctxAdminAddress, ctxContent, ctxJettonWalletCode);
+}
+
+get balance(): int {
+    return getMyOriginalBalance();
 }
 
 get get_wallet_address(ownerAddress: slice) {

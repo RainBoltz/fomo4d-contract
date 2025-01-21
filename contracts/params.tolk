@@ -15,7 +15,8 @@ const DURATION_UNTIL_END = 60 * 60; // 1 hr
 // rewards
 const DEV_PERCENTAGE = 15; // 15%
 const LAST_BUYER_PERCENTAGE = 50; // 50%
-const ALL_OTHERS_PERCENTAGE = 45; // 45%
+const ALL_OTHERS_PERCENTAGE = 35; // 35%
+const RESERVE_VALUE = 100000000; // 0.1 TON
 
 // constants
 const MIN_GAS_CONSUMPTION = 10000000;

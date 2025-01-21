@@ -201,7 +201,7 @@ fun onBounce (inMsgBody: slice) {
   loadData();
 
   val op: int = inMsgBody.loadMessageOp();
-  assert((op == OP_INTERNAL_TRANSFER) || (op == OP_BURN_NOTIFICATION), 709);
+  assert((op == OP_INTERNAL_TRANSFER) || (op == OP_CLAIM), 709);
 
   inMsgBody.loadMessageQueryId(); // skip queryId
   val jettonAmount: int = inMsgBody.loadCoins();
