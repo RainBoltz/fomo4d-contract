@@ -10,14 +10,12 @@ import { JettonWallet } from '../wrappers/JettonWallet';
 import { OP_BURN, OP_CLAIM, OP_REWARD } from '../wrappers/common/opcodes';
 
 const MANTISSA = 1000000000000000000n
-const MANTISSA_PERMILLE = MANTISSA / 1000n
+
+const divRoundBn = (n: bigint, d: bigint) => n / d + (n % d >= d / 2n ? 1n : 0n)
 
 const getRewardTonAmount = (tokenAmount: bigint, totalTokenSupplyAmount: bigint, rewardPoolTonAmount: bigint, percentage: bigint) => {
-    const rewardMantissa = (rewardPoolTonAmount * tokenAmount * percentage * MANTISSA) / (totalTokenSupplyAmount * 100n);
-    return rewardMantissa / MANTISSA;
+    return (rewardPoolTonAmount * tokenAmount * percentage * MANTISSA) / (totalTokenSupplyAmount * 100n * MANTISSA);
 }
-
-const divRoundBn = (n: bigint, d: bigint) => n / d + (n % d > d / 2n ? 1n : 0n)
 
 describe('Fomo4d', () => {
     let code: Cell;
@@ -534,7 +532,7 @@ describe('Fomo4d', () => {
             fomo4dValues.endTime = Math.min(blockchain.now! + constants.MAX_GAME_DURATION, fomo4dValues.endTime + constants.ADD_DURATION_PER_BUY);
             fomo4dValues.lastBuyerAddress = randomBuyer.address;
             fomo4dValues.totalSupply += amount;
-            fomo4dValues.tokenPrice = fomo4dValues.tokenPrice * (MANTISSA + constants.PRICE_INCREASE_PERMILLAGE * MANTISSA_PERMILLE) / MANTISSA;
+            fomo4dValues.tokenPrice += divRoundBn(fomo4dValues.tokenPrice * MANTISSA * constants.PRICE_INCREASE_PERMILLAGE, MANTISSA * 1000n);
 
             const { result: buyInResult } = await standardBuy(randomBuyer, amount);
 
