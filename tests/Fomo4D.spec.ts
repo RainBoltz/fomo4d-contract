@@ -9,40 +9,6 @@ import { ERR_GAME_ENDED, ERR_GAME_NOT_ENDED, ERR_NOT_STARTED, ERR_PAUSED } from 
 import { JettonWallet } from '../wrappers/JettonWallet';
 import { OP_BURN, OP_CLAIM, OP_REWARD } from '../wrappers/common/opcodes';
 
-const constants = {
-    PHASE_0_PRICE: 10000000n, // 0.01 TON
-    TIME_THRESHOLD_1: 60 * 60 * 1, // after 1 hr
-    PHASE_1_PRICE: 50000000n, // 0.05 TON
-    TIME_THRESHOLD_2: 60 * 60 * 12, // after 12 hrs
-    PHASE_2_PRICE: 100000000n, // 0.1 TON
-    TIME_THRESHOLD_3: 60 * 60 * 24 * 1, // after 24 hrs
-    PHASE_3_PRICE: 500000000n, // 0.5 TON
-    TIME_THRESHOLD_4: 60 * 60 * 24 * 3, // after 3 days
-    PHASE_4_PRICE: 1000000000n, // 1 TON
-
-    DURATION_UNTIL_END: 60 * 60, // 1 hr
-
-    DEV_PERCENTAGE: 15n,
-    ALL_OTHERS_PERCENTAGE: 35n,
-    LAST_BUYER_PERCENTAGE: 50n,
-}
-
-const getCurrentPrice = (timeDelta: number) => {
-    if (timeDelta >= constants.TIME_THRESHOLD_4) {
-        return constants.PHASE_4_PRICE;
-    } else if (timeDelta >= constants.TIME_THRESHOLD_3) {
-        return constants.PHASE_3_PRICE;
-    } else if (timeDelta >= constants.TIME_THRESHOLD_2) {
-        return constants.PHASE_2_PRICE;
-    } else if (timeDelta >= constants.TIME_THRESHOLD_1) {
-        return constants.PHASE_1_PRICE;
-    } else {
-        return constants.PHASE_0_PRICE;
-    }
-}
-const getCurrentCost = (tokenAmount: bigint, currentTime: number, startTime: number) => {
-    return getCurrentPrice(currentTime - startTime) * tokenAmount;
-}
 const getRewardTonAmount = (tokenAmount: bigint, totalTokenSupplyAmount: bigint, rewardPoolTonAmount: bigint, percentage: bigint) => {
     const mantissa = 1000000000n;
     const rewardMantissa = (rewardPoolTonAmount * tokenAmount * percentage * mantissa) / (totalTokenSupplyAmount * 100n);
@@ -58,6 +24,11 @@ describe('Fomo4d', () => {
     let blockchainState: BlockchainSnapshot;
     let currentTime: number;
     let fomo4dSettings: any;
+    let constants: any;
+
+    const getCurrentCost = async (amount: bigint): Promise<bigint> => {
+        return (await fomo4d.getCurrentTokenPrice()) * amount;
+    }
 
     beforeAll(async () => {
         code = await compile('Fomo4d');
@@ -104,6 +75,8 @@ describe('Fomo4d', () => {
             deploy: true,
             success: true,
         });
+
+        constants = await fomo4d.getParams();
 
         blockchainState = blockchain.snapshot();
     });
@@ -344,9 +317,9 @@ describe('Fomo4d', () => {
             blockchain.now = blockchain.now !== undefined ? blockchain.now + timeDelta : currentTime + timeDelta + 1;
 
             // update here
-            fomo4dValues.rewardPoolBalance += getCurrentCost(amount, blockchain.now, fomo4dValues.startTime);
+            fomo4dValues.rewardPoolBalance += await getCurrentCost(amount);
 
-            const sendingValue = toNano('0.1') + getCurrentCost(amount, blockchain.now, fomo4dValues.startTime);
+            const sendingValue = toNano('0.1') + await getCurrentCost(amount);
             const buyInResult = await fomo4d.sendBuy(
                 randomBuyer.getSender(),
                 randomBuyer.address,
@@ -494,7 +467,6 @@ describe('Fomo4d', () => {
 
     it('should claim reward successfully by many users', async () => {
         const fomo4dValues = { ...fomo4dSettings };
-        const contractOriginalBalance = await fomo4d.getBalance();
 
         const totalBuyers = 5;
         const randomBuyers = await blockchain.createWallets(totalBuyers, {
@@ -505,12 +477,12 @@ describe('Fomo4d', () => {
         for (let i = 0; i < totalBuyers; i++) {
             const randomBuyer = randomBuyers[i];
             // update here
-            fomo4dValues.rewardPoolBalance += getCurrentCost(amount, blockchain.now!, fomo4dValues.startTime);
+            fomo4dValues.rewardPoolBalance += await getCurrentCost(amount);
             fomo4dValues.lastBuyTime = blockchain.now;
             fomo4dValues.lastBuyerAddress = randomBuyer.address;
             fomo4dValues.totalSupply += amount;
 
-            const sendingValue = toNano('0.1') + getCurrentCost(amount, blockchain.now!, fomo4dValues.startTime);
+            const sendingValue = toNano('0.1') + await getCurrentCost(amount);
             const buyInResult = await fomo4d.sendBuy(
                 randomBuyer.getSender(),
                 randomBuyer.address,
@@ -639,12 +611,12 @@ describe('Fomo4d', () => {
         for (let i = 0; i < totalBuyers; i++) {
             const randomBuyer = randomBuyers[i];
             // update here
-            fomo4dValues.rewardPoolBalance += getCurrentCost(amount, blockchain.now!, fomo4dValues.startTime);
+            fomo4dValues.rewardPoolBalance += await getCurrentCost(amount);
             fomo4dValues.lastBuyTime = blockchain.now;
             fomo4dValues.lastBuyerAddress = randomBuyer.address;
             fomo4dValues.totalSupply += amount;
 
-            const sendingValue = toNano('0.1') + getCurrentCost(amount, blockchain.now!, fomo4dValues.startTime);
+            const sendingValue = toNano('0.1') + await getCurrentCost(amount);
             const buyInResult = await fomo4d.sendBuy(
                 randomBuyer.getSender(),
                 randomBuyer.address,

@@ -187,4 +187,35 @@ export class Fomo4d implements Contract {
             jettonWalletCode,
         };
     }
+
+    async getParams(provider: ContractProvider) {
+        const result = await provider.get('get_params', []);
+
+        const PHASE_0_PRICE = result.stack.readBigNumber();
+        const TIME_THRESHOLD_1 = result.stack.readNumber();
+        const PHASE_1_PRICE = result.stack.readBigNumber();
+        const TIME_THRESHOLD_2 = result.stack.readNumber();
+        const PHASE_2_PRICE = result.stack.readBigNumber();
+        const TIME_THRESHOLD_3 = result.stack.readNumber();
+        const PHASE_3_PRICE = result.stack.readBigNumber();
+        const TIME_THRESHOLD_4 = result.stack.readNumber();
+        const PHASE_4_PRICE = result.stack.readBigNumber();
+        const DURATION_UNTIL_END = result.stack.readNumber();
+        const DEV_PERCENTAGE = result.stack.readBigNumber();
+        const LAST_BUYER_PERCENTAGE = result.stack.readBigNumber();
+        const ALL_OTHERS_PERCENTAGE = result.stack.readBigNumber();
+        const RESERVE_VALUE = result.stack.readBigNumber();
+
+        return {
+            PHASE_0_PRICE, TIME_THRESHOLD_1, PHASE_1_PRICE, TIME_THRESHOLD_2, PHASE_2_PRICE,
+            TIME_THRESHOLD_3, PHASE_3_PRICE, TIME_THRESHOLD_4, PHASE_4_PRICE,
+            DURATION_UNTIL_END, DEV_PERCENTAGE, LAST_BUYER_PERCENTAGE, ALL_OTHERS_PERCENTAGE, RESERVE_VALUE
+        }
+    }
+
+    async getCurrentTokenPrice(provider: ContractProvider): Promise<bigint> {
+        const result = await provider.get('get_current_token_price', []);
+
+        return result.stack.readBigNumber();
+    }
 }

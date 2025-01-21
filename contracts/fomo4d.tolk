@@ -303,6 +303,30 @@ get get_contract_data(): (int, int, int, int, slice, int, int, int, int, slice, 
     return (ctxId, ctxStartTime, ctxRewardPoolBalance, ctxLastBuyTime, ctxLastBuyerAddress, ctxLastBuyerClaimed, ctxAdminClaimed, ctxPaused, ctxTotalSupply, ctxAdminAddress, ctxContent, ctxJettonWalletCode);
 }
 
+get get_params(): (int, int, int, int, int, int, int, int, int, int, int, int, int, int) {
+    return (
+        PHASE_0_PRICE, TIME_THRESHOLD_1, PHASE_1_PRICE, TIME_THRESHOLD_2, PHASE_2_PRICE,
+        TIME_THRESHOLD_3, PHASE_3_PRICE, TIME_THRESHOLD_4, PHASE_4_PRICE,
+        DURATION_UNTIL_END, DEV_PERCENTAGE, LAST_BUYER_PERCENTAGE, ALL_OTHERS_PERCENTAGE, RESERVE_VALUE
+    );
+}
+
+get get_current_token_price(): int {
+    loadData();
+    val timeDelta: int = now() - ctxStartTime;
+    if (timeDelta >= TIME_THRESHOLD_4) {
+        return PHASE_4_PRICE;
+    } else if (timeDelta >= TIME_THRESHOLD_3) {
+        return PHASE_3_PRICE;
+    } else if (timeDelta >= TIME_THRESHOLD_2) {
+        return PHASE_2_PRICE;
+    } else if (timeDelta >= TIME_THRESHOLD_1) {
+        return PHASE_1_PRICE;
+    } else {
+        return PHASE_0_PRICE;
+    }
+}
+
 get balance(): int {
     return getMyOriginalBalance();
 }
