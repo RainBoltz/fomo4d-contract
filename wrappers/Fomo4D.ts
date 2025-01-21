@@ -8,7 +8,8 @@ export type Fomo4dConfig = {
     id: number;
     startTime: number;
     rewardPoolBalance: bigint;
-    lastBuyTime: number;
+    tokenPrice: bigint;
+    endTime: number;
     lastBuyerAddress: Address;
     lastBuyerClaimed: boolean;
     adminClaimed: boolean;
@@ -19,14 +20,25 @@ export type Fomo4dConfig = {
     jettonWalletCode: Cell;
 };
 
+export type Fomo4dParams = {
+    PRICE_INCREASE_PERMILLAGE: bigint;
+    MAX_GAME_DURATION: number;
+    ADD_DURATION_PER_BUY: number;
+    ADMIN_WITHDRAW_DELAY: number;
+    DEV_PERCENTAGE: bigint;
+    LAST_BUYER_PERCENTAGE: bigint;
+    ALL_OTHERS_PERCENTAGE: bigint;
+}
+
 export function fomo4DConfigToCell(config: Fomo4dConfig): Cell {
     return beginCell()
         .storeUint(config.id, 32)
         .storeUint(config.startTime, 32)
         .storeCoins(config.rewardPoolBalance)
+        .storeCoins(config.tokenPrice)
         .storeRef(
             beginCell()
-                .storeUint(config.lastBuyTime, 32)
+                .storeUint(config.endTime, 32)
                 .storeAddress(config.lastBuyerAddress)
                 .storeBit(config.lastBuyerClaimed)
                 .endCell()
@@ -120,15 +132,14 @@ export class Fomo4d implements Contract {
         })
     }
 
-    async getContractData(provider: ContractProvider) {
+    async getContractData(provider: ContractProvider): Promise<Fomo4dConfig> {
         const result = await provider.get('get_contract_data', []);
-        // read (int, int, int, int, slice, int, int, int, int, slice, cell, cell)
-        // represent (ctxId, ctxStartTime, ctxRewardPoolBalance, ctxLastBuyTime, ctxLastBuyerAddress, ctxLastBuyerClaimed, ctxAdminClaimed, ctxPaused, ctxTotalSupply, ctxAdminAddress, ctxContent, ctxJettonWalletCode);
 
         const id = result.stack.readNumber();
         const startTime = result.stack.readNumber();
         const rewardPoolBalance = result.stack.readBigNumber();
-        const lastBuyTime = result.stack.readNumber();
+        const tokenPrice = result.stack.readBigNumber();
+        const endTime = result.stack.readNumber();
         const lastBuyerAddress = result.stack.readAddress();
         const lastBuyerClaimed = result.stack.readBoolean();
         const adminClaimed = result.stack.readBoolean();
@@ -142,7 +153,8 @@ export class Fomo4d implements Contract {
             id,
             startTime,
             rewardPoolBalance,
-            lastBuyTime,
+            tokenPrice,
+            endTime,
             lastBuyerAddress,
             lastBuyerClaimed,
             adminClaimed,
@@ -188,28 +200,19 @@ export class Fomo4d implements Contract {
         };
     }
 
-    async getParams(provider: ContractProvider) {
+    async getParams(provider: ContractProvider): Promise<Fomo4dParams> {
         const result = await provider.get('get_params', []);
 
-        const PHASE_0_PRICE = result.stack.readBigNumber();
-        const TIME_THRESHOLD_1 = result.stack.readNumber();
-        const PHASE_1_PRICE = result.stack.readBigNumber();
-        const TIME_THRESHOLD_2 = result.stack.readNumber();
-        const PHASE_2_PRICE = result.stack.readBigNumber();
-        const TIME_THRESHOLD_3 = result.stack.readNumber();
-        const PHASE_3_PRICE = result.stack.readBigNumber();
-        const TIME_THRESHOLD_4 = result.stack.readNumber();
-        const PHASE_4_PRICE = result.stack.readBigNumber();
-        const DURATION_UNTIL_END = result.stack.readNumber();
+        const PRICE_INCREASE_PERMILLAGE = result.stack.readBigNumber();
+        const MAX_GAME_DURATION = result.stack.readNumber();
+        const ADD_DURATION_PER_BUY = result.stack.readNumber();
+        const ADMIN_WITHDRAW_DELAY = result.stack.readNumber();
         const DEV_PERCENTAGE = result.stack.readBigNumber();
         const LAST_BUYER_PERCENTAGE = result.stack.readBigNumber();
         const ALL_OTHERS_PERCENTAGE = result.stack.readBigNumber();
-        const RESERVE_VALUE = result.stack.readBigNumber();
 
         return {
-            PHASE_0_PRICE, TIME_THRESHOLD_1, PHASE_1_PRICE, TIME_THRESHOLD_2, PHASE_2_PRICE,
-            TIME_THRESHOLD_3, PHASE_3_PRICE, TIME_THRESHOLD_4, PHASE_4_PRICE,
-            DURATION_UNTIL_END, DEV_PERCENTAGE, LAST_BUYER_PERCENTAGE, ALL_OTHERS_PERCENTAGE, RESERVE_VALUE
+            PRICE_INCREASE_PERMILLAGE, MAX_GAME_DURATION, ADD_DURATION_PER_BUY, ADMIN_WITHDRAW_DELAY, DEV_PERCENTAGE, LAST_BUYER_PERCENTAGE, ALL_OTHERS_PERCENTAGE
         }
     }
 
@@ -217,5 +220,16 @@ export class Fomo4d implements Contract {
         const result = await provider.get('get_current_token_price', []);
 
         return result.stack.readBigNumber();
+    }
+
+    async sendTouch(provider: ContractProvider, sender: Sender) {
+        await provider.internal(sender, {
+            value: toNano('0.01'),
+            bounce: true,
+            body: beginCell()
+                .storeUint(0, 32)
+                .storeUint(0, 64)
+                .endCell(),
+        })
     }
 }

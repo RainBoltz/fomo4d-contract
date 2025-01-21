@@ -11,7 +11,8 @@ import "helpers.tolk"
 global ctxId: int;
 global ctxStartTime: int;
 global ctxRewardPoolBalance: int;
-global ctxLastBuyTime: int;
+global ctxTokenPrice: int;
+global ctxEndTime: int;
 global ctxLastBuyerAddress: slice;
 global ctxLastBuyerClaimed: int;
 global ctxAdminClaimed: int;
@@ -28,9 +29,10 @@ fun loadData() {
     ctxId = ds.loadUint(32);
     ctxStartTime = ds.loadUint(32);
     ctxRewardPoolBalance = ds.loadCoins();
+    ctxTokenPrice = ds.loadCoins();
 
     var ds2 = ds.loadRef().beginParse();
-    ctxLastBuyTime = ds2.loadUint(32);
+    ctxEndTime = ds2.loadUint(32);
     ctxLastBuyerAddress = ds2.loadAddress();
     ctxLastBuyerClaimed = ds2.loadBool();
     ds2.assertEndOfSlice();
@@ -52,9 +54,10 @@ fun saveData() {
             .storeUint(ctxId, 32)
             .storeUint(ctxStartTime, 32)
             .storeCoins(ctxRewardPoolBalance)
+            .storeCoins(ctxTokenPrice)
             .storeRef(
             beginCell()
-                        .storeUint(ctxLastBuyTime, 32)
+                        .storeUint(ctxEndTime, 32)
                         .storeSlice(ctxLastBuyerAddress)
                         .storeBool(ctxLastBuyerClaimed)
                         .endCell()
@@ -117,7 +120,7 @@ fun onInternalMessage(myBalance: int, msgValue: int, msgFull: cell, msgBody: sli
         assert(!ctxPaused, ERR_PAUSED);
 
         // check if the game is ended
-        assert(currentTime < ctxLastBuyTime + DURATION_UNTIL_END, ERR_GAME_ENDED);
+        assert(currentTime < ctxEndTime, ERR_GAME_ENDED);
 
         val toAddress: slice = msgBody.loadAddress();
         assert(isSliceBitsEqual(senderAddress, toAddress), ERR_UNAUTHORIZED); // you can only buy for yourself
@@ -127,28 +130,19 @@ fun onInternalMessage(myBalance: int, msgValue: int, msgFull: cell, msgBody: sli
         var masterMsgCs: slice = masterMsg.beginParse();
         masterMsgCs.skipBits(32 + 64); // op + query_id
         val tokenAmount: int = masterMsgCs.loadCoins();
-        val tokenCost: int = calculateTokenCost(tokenAmount, currentTime, ctxStartTime);
+        val tokenCost: int = tokenAmount * ctxTokenPrice;
 
         // buyer should cover all fees: jetton_wallet + fwd_fee + gas_consumption
         val leastPayValue: int = amount + fwdFee + MIN_GAS_CONSUMPTION + tokenCost;
-        // // debugPrintString("amount");
-        // // debugPrint(amount);
-        // // debugPrintString("fwdFee");
-        // // debugPrint(fwdFee);
-        // // debugPrintString("MIN_GAS_CONSUMPTION");
-        // // debugPrint(MIN_GAS_CONSUMPTION);
-        // // debugPrintString("tokenCost");
-        // // debugPrint(tokenCost);
-        // // debugPrintString("leastPayValue");
-        // // debugPrint(leastPayValue);
-        // // debugPrintString("msgValue");
-        // // debugPrint(msgValue);
         assert(msgValue >= leastPayValue, ERR_VALUE_NOT_ENOUGH);
 
+        // update contexts
         ctxRewardPoolBalance = ctxRewardPoolBalance + tokenCost;
         ctxTotalSupply = ctxTotalSupply + tokenAmount;
-        ctxLastBuyTime = currentTime;
+        ctxEndTime = ctxEndTime + ADD_DURATION_PER_BUY >= currentTime + MAX_GAME_DURATION ? currentTime + MAX_GAME_DURATION : ctxEndTime + ADD_DURATION_PER_BUY;
         ctxLastBuyerAddress = senderAddress;
+        ctxTokenPrice = mulDivRound(ctxTokenPrice, 1000 + PRICE_INCREASE_PERMILLAGE, 1000);
+
         mintTokens(toAddress, amount, masterMsg);
 
         saveData();
@@ -157,45 +151,12 @@ fun onInternalMessage(myBalance: int, msgValue: int, msgFull: cell, msgBody: sli
 
     if (op == OP_CLAIM) { // actually this is burn tokens
         // check if the game is ended
-        assert(currentTime >= ctxLastBuyTime + DURATION_UNTIL_END, ERR_GAME_NOT_ENDED);
-
-        // if admin has not claimed, first claimer will claim for admin :p
-        if(!ctxAdminClaimed) {
-            ctxAdminClaimed = TRUE;
-            saveData();
-
-            // calculate reward
-            val otherRewards: int = mulDivCeil(ctxRewardPoolBalance, LAST_BUYER_PERCENTAGE + ALL_OTHERS_PERCENTAGE, 100);
-            val rewards: int = getMyOriginalBalance() - otherRewards - RESERVE_VALUE;
-
-            // debugPrintString("[admin_claim]");
-            // debugPrintString("ctxRewardPoolBalance");
-            // debugPrint(ctxRewardPoolBalance);
-            // debugPrintString("otherRewards");
-            // debugPrint(otherRewards);
-            // debugPrintString("my balance");
-            // debugPrint(getMyOriginalBalance());
-            // debugPrintString("rewards");
-            // debugPrint(rewards);
-
-            var msg = beginCell()
-                        .storeUint(0x10, 6) // nobounce - int_msg_info$0 ihr_disabled:Bool bounce:Bool bounced:Bool src:MsgAddress -> 011000
-                        .storeSlice(ctxAdminAddress)
-                        .storeCoins(rewards)
-                        .storeUint(0, 1 + 4 + 4 + 64 + 32 + 1 + 1)
-                        .storeMessageOp(OP_REWARD)
-                        .storeMessageQueryId(queryId);
-            sendRawMessage(msg.endCell(), SEND_MODE_IGNORE_ERRORS);
-        }
+        assert(currentTime >= ctxEndTime, ERR_GAME_NOT_ENDED);
 
         // if this is the last buyer
         if(!ctxLastBuyerClaimed && isSliceBitsEqual(senderAddress, ctxLastBuyerAddress)) {
             ctxLastBuyerClaimed = TRUE;
             saveData();
-
-            // debugPrintString("[last_buyer_claimed]");
-            // debugPrintString("my balance");
-            // debugPrint(getMyOriginalBalance());
 
             // calculate reward
             val rewards: int = mulDivFloor(ctxRewardPoolBalance, LAST_BUYER_PERCENTAGE, 100);
@@ -208,11 +169,6 @@ fun onInternalMessage(myBalance: int, msgValue: int, msgFull: cell, msgBody: sli
                         .storeMessageQueryId(queryId);
             sendRawMessage(msg.endCell(), SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
             
-            // debugPrintString("ctxRewardPoolBalance");
-            // debugPrint(ctxRewardPoolBalance);
-            // debugPrintString("rewards");
-            // debugPrint(rewards);
-        
             return;
         }
         
@@ -224,18 +180,6 @@ fun onInternalMessage(myBalance: int, msgValue: int, msgFull: cell, msgBody: sli
         // calculate reward
         val distributableRewards: int = mulDivFloor(ctxRewardPoolBalance, ALL_OTHERS_PERCENTAGE, 100);
         val rewards = mulDivFloor(distributableRewards, jettonAmount, ctxTotalSupply);
-        // debugPrintString("ctxRewardPoolBalance");
-        // debugPrint(ctxRewardPoolBalance);
-        // debugPrintString("distributableRewards");
-        // debugPrint(distributableRewards);
-        // debugPrintString("jettonAmount");
-        // debugPrint(jettonAmount);
-        // debugPrintString("ctxTotalSupply");
-        // debugPrint(ctxTotalSupply);
-        // debugPrintString("rewards");
-        // debugPrint(rewards);
-        // debugPrintString("my balance");
-        // debugPrint(getMyOriginalBalance());
 
         val responseAddress = msgBody.loadAddress();
         if (responseAddress.preloadUint(2) != 0) { // maybe there are dumb dumbs that doesn't want reward
@@ -292,39 +236,40 @@ fun onInternalMessage(myBalance: int, msgValue: int, msgFull: cell, msgBody: sli
         return;
     }
 
+    // after ADMIN_WITHDRAW_DELAY time, admin can withdraw by touch
+    if (currentTime >= ctxEndTime + ADMIN_WITHDRAW_DELAY){
+        ctxAdminClaimed = TRUE;
+        saveData();
+        
+        var msg = beginCell()
+                .storeUint(0x10, 6) // nobounce - int_msg_info$0 ihr_disabled:Bool bounce:Bool bounced:Bool src:MsgAddress -> 011000
+                .storeSlice(ctxAdminAddress)
+                .storeCoins(0)
+                .storeUint(0, 1 + 4 + 4 + 64 + 32 + 1 + 1)
+                .storeMessageOp(OP_REWARD)
+                .storeMessageQueryId(queryId);
+        sendRawMessage(msg.endCell(), SEND_MODE_IGNORE_ERRORS + SEND_MODE_CARRY_ALL_BALANCE);
+        return;
+    }
+
     throw 0xffff; // if the message contains an op that is not known to this contract, we throw
 }
 
 // get methods are a means to conveniently read contract data using, for example, HTTP APIs
 // note that unlike in many other smart contract VMs, get methods cannot be called by other contracts
 
-get get_contract_data(): (int, int, int, int, slice, int, int, int, int, slice, cell, cell) {
+get get_contract_data(): (int, int, int, int, int, slice, int, int, int, int, slice, cell, cell) {
     loadData();
-    return (ctxId, ctxStartTime, ctxRewardPoolBalance, ctxLastBuyTime, ctxLastBuyerAddress, ctxLastBuyerClaimed, ctxAdminClaimed, ctxPaused, ctxTotalSupply, ctxAdminAddress, ctxContent, ctxJettonWalletCode);
+    return (ctxId, ctxStartTime, ctxRewardPoolBalance, ctxTokenPrice, ctxEndTime, ctxLastBuyerAddress, ctxLastBuyerClaimed, ctxAdminClaimed, ctxPaused, ctxTotalSupply, ctxAdminAddress, ctxContent, ctxJettonWalletCode);
 }
 
-get get_params(): (int, int, int, int, int, int, int, int, int, int, int, int, int, int) {
-    return (
-        PHASE_0_PRICE, TIME_THRESHOLD_1, PHASE_1_PRICE, TIME_THRESHOLD_2, PHASE_2_PRICE,
-        TIME_THRESHOLD_3, PHASE_3_PRICE, TIME_THRESHOLD_4, PHASE_4_PRICE,
-        DURATION_UNTIL_END, DEV_PERCENTAGE, LAST_BUYER_PERCENTAGE, ALL_OTHERS_PERCENTAGE, RESERVE_VALUE
-    );
+get get_params(): (int, int, int, int, int, int, int) {
+    return (PRICE_INCREASE_PERMILLAGE, MAX_GAME_DURATION, ADD_DURATION_PER_BUY, ADMIN_WITHDRAW_DELAY, DEV_PERCENTAGE, LAST_BUYER_PERCENTAGE, ALL_OTHERS_PERCENTAGE);
 }
 
 get get_current_token_price(): int {
     loadData();
-    val timeDelta: int = now() - ctxStartTime;
-    if (timeDelta >= TIME_THRESHOLD_4) {
-        return PHASE_4_PRICE;
-    } else if (timeDelta >= TIME_THRESHOLD_3) {
-        return PHASE_3_PRICE;
-    } else if (timeDelta >= TIME_THRESHOLD_2) {
-        return PHASE_2_PRICE;
-    } else if (timeDelta >= TIME_THRESHOLD_1) {
-        return PHASE_1_PRICE;
-    } else {
-        return PHASE_0_PRICE;
-    }
+    return ctxTokenPrice;
 }
 
 get balance(): int {
@@ -338,6 +283,6 @@ get get_wallet_address(ownerAddress: slice) {
 
 get get_jetton_data(): (int, int, slice, cell, cell) {
     loadData();
-    val mintable = now() < ctxLastBuyTime + DURATION_UNTIL_END;
+    val mintable = now() < ctxEndTime;
     return (ctxTotalSupply, mintable, ctxAdminAddress, ctxContent, ctxJettonWalletCode);
 }

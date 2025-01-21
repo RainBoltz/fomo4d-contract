@@ -2,18 +2,22 @@ const _DEBUG_MODE = false;
 
 import { Blockchain, SandboxContract, TreasuryContract, BlockchainSnapshot, Verbosity } from '@ton/sandbox';
 import { Cell, toNano, Address } from '@ton/core';
-import { Fomo4d } from '../wrappers/Fomo4d';
+import { Fomo4d, Fomo4dConfig, Fomo4dParams } from '../wrappers/Fomo4d';
 import '@ton/test-utils';
 import { compile } from '@ton/blueprint';
 import { ERR_GAME_ENDED, ERR_GAME_NOT_ENDED, ERR_NOT_STARTED, ERR_PAUSED } from '../wrappers/common/errcodes';
 import { JettonWallet } from '../wrappers/JettonWallet';
 import { OP_BURN, OP_CLAIM, OP_REWARD } from '../wrappers/common/opcodes';
 
+const MANTISSA = 1000000000000000000n
+const MANTISSA_PERMILLE = MANTISSA / 1000n
+
 const getRewardTonAmount = (tokenAmount: bigint, totalTokenSupplyAmount: bigint, rewardPoolTonAmount: bigint, percentage: bigint) => {
-    const mantissa = 1000000000n;
-    const rewardMantissa = (rewardPoolTonAmount * tokenAmount * percentage * mantissa) / (totalTokenSupplyAmount * 100n);
-    return rewardMantissa / mantissa;
+    const rewardMantissa = (rewardPoolTonAmount * tokenAmount * percentage * MANTISSA) / (totalTokenSupplyAmount * 100n);
+    return rewardMantissa / MANTISSA;
 }
+
+const divRoundBn = (n: bigint, d: bigint) => n / d + (n % d > d / 2n ? 1n : 0n)
 
 describe('Fomo4d', () => {
     let code: Cell;
@@ -23,11 +27,91 @@ describe('Fomo4d', () => {
     let fomo4d: SandboxContract<Fomo4d>;
     let blockchainState: BlockchainSnapshot;
     let currentTime: number;
-    let fomo4dSettings: any;
-    let constants: any;
+    let fomo4dSettings: Fomo4dConfig;
+    let constants: Fomo4dParams;
 
+    // utilities
     const getCurrentCost = async (amount: bigint): Promise<bigint> => {
         return (await fomo4d.getCurrentTokenPrice()) * amount;
+    }
+
+    const checkFomo4dValues = async (fomo4dValues: Fomo4dConfig) => {
+        const vals = await fomo4d.getContractData();
+        for (const [key, value] of Object.entries(vals)) {
+            // if (key === 'rewardPoolBalance' || key === 'totalSupply' || key === 'tokenPrice') {
+            //     expect((value as bigint).toString()).toBe((fomo4dValues[key] as bigint).toString());
+            if (key === 'rewardPoolBalance') {
+                expect((value as bigint).toString()).toBe((fomo4dValues[key] as bigint).toString());
+            } else if (key === 'totalSupply') {
+                expect((value as bigint).toString()).toBe((fomo4dValues[key] as bigint).toString());
+            } else if (key === 'tokenPrice') {
+                expect((value as bigint).toString()).toBe((fomo4dValues[key] as bigint).toString());
+            }
+
+            else if (key === 'content' || key === 'jettonWalletCode') {
+                expect((value as Cell).toBoc().toString('base64')).toBe((fomo4dValues[key] as Cell).toBoc().toString('base64'));
+            } else if (key === 'lastBuyerAddress' || key === 'adminAddress') {
+                expect((value as Address).toString()).toBe((fomo4dValues[key] as Address).toString());
+            } else {
+                expect(value).toBe(fomo4dValues[key as keyof Fomo4dConfig]);
+            }
+        }
+    }
+
+    const standardBuy = async (buyer: SandboxContract<TreasuryContract>, amount: bigint, fee: bigint = toNano('0.1'), spreadPercentage: bigint = 5n) => {
+        const cost = await getCurrentCost(amount);
+        const possibleSpread = cost * spreadPercentage / 100n; // 5%
+        const sendingValue = cost + fee + possibleSpread;
+        const result = await fomo4d.sendBuy(
+            buyer.getSender(),
+            buyer.address,
+            amount,
+            {
+                notify: true,
+                returnExcess: true,
+                value: sendingValue,
+            });
+        return {
+            result,
+            cost,
+            spread: possibleSpread,
+            sendingValue
+        }
+    }
+
+    const standardClaim = async (claimer: SandboxContract<TreasuryContract>, amount: bigint = -1n, fee: bigint = toNano('0.1')) => {
+        const jettonWalletAddress = await fomo4d.getWalletAddress(claimer.address);
+        const fomo4dWallet = blockchain.openContract(JettonWallet.createFromAddress(jettonWalletAddress));
+        if (amount < 0n) {
+            amount = (await fomo4dWallet.getData()).balance;
+        }
+
+        const sendingValue = fee;
+        const result = await fomo4dWallet.sendBurn(
+            claimer.getSender(),
+            amount,
+            {
+                returnExcess: true,
+                value: sendingValue,
+            });
+
+        return {
+            result,
+            sendingValue
+        }
+    }
+
+    const directClaim = async (claimer: SandboxContract<TreasuryContract>, fee: bigint = toNano('0.1')) => {
+        const sendingValue = fee;
+        const result = await fomo4d.sendClaim(
+            claimer.getSender(),
+            {
+                value: sendingValue,
+            });
+        return {
+            result,
+            sendingValue
+        }
     }
 
     beforeAll(async () => {
@@ -35,15 +119,18 @@ describe('Fomo4d', () => {
         walletCode = await compile('JettonWallet');
         blockchain = await Blockchain.create();
         currentTime = ~~(1737368650341 / 1000);
-        blockchain.now = currentTime - 60 * 60 * 24 * 365; // 1 year ago
+        blockchain.now = currentTime - 60 * 60 * 24 * 365; // we deploy this contract 1 year ago
         deployer = await blockchain.treasury('deployer');
         const jettonContent = Cell.fromHex('b5ee9c720101020100910001fe0168747470733a2f2f676973742e67697468756275736572636f6e74656e742e636f6d2f5261696e426f6c747a2f38646465663639656439623032626630383763313438336665306363653939382f7261772f333662653365666461366262393938613465653339356466323062386635313639343738326637352f78746f01001a6e2d746573742d312e6a736f6e');
+        const MAX_GAME_DURATION = 60 * 5;
+        const INIT_TOKEN_PRICE = 1000000n; // 0.001 TON
 
         fomo4dSettings = {
             id: 0,
             startTime: currentTime,
             rewardPoolBalance: 0n,
-            lastBuyTime: currentTime,
+            tokenPrice: INIT_TOKEN_PRICE,
+            endTime: currentTime + MAX_GAME_DURATION,
             lastBuyerAddress: deployer.address,
             lastBuyerClaimed: false,
             adminClaimed: false,
@@ -78,32 +165,20 @@ describe('Fomo4d', () => {
 
         constants = await fomo4d.getParams();
 
+        // sanity check
+        expect(constants.MAX_GAME_DURATION).toBe(MAX_GAME_DURATION);
+
         blockchainState = blockchain.snapshot();
     });
 
     beforeEach(async () => {
         await blockchain.loadFrom(blockchainState)
-        blockchain.now = currentTime + 1;
+        blockchain.now = currentTime; // start game
     });
 
     it('should deploy', async () => {
         const fomo4dValues = { ...fomo4dSettings };
-        const vals = await fomo4d.getContractData();
-
-        for (const [key, value] of Object.entries(vals)) {
-            if (key === 'balance') {
-                continue
-            }
-            if (key === 'rewardPoolBalance' || key === 'totalSupply') {
-                expect((value as bigint).toString()).toBe((fomo4dValues[key] as bigint).toString());
-            } else if (key === 'content' || key === 'jettonWalletCode') {
-                expect((value as Cell).toBoc().toString('base64')).toBe((fomo4dValues[key] as Cell).toBoc().toString('base64'));
-            } else if (key === 'lastBuyerAddress' || key === 'adminAddress') {
-                expect((value as Address).toString()).toBe((fomo4dValues[key] as Address).toString());
-            } else {
-                expect(value).toBe(fomo4dValues[key]);
-            }
-        }
+        await checkFomo4dValues(fomo4dValues);
     });
 
     it('should buy-in successfully', async () => {
@@ -115,16 +190,8 @@ describe('Fomo4d', () => {
         });
 
         const amount = 100n;
-        const sendingValue = toNano('0.1') + amount * constants.PHASE_0_PRICE
-        const buyInResult = await fomo4d.sendBuy(
-            randomBuyer.getSender(),
-            randomBuyer.address,
-            amount,
-            {
-                notify: true,
-                returnExcess: true,
-                value: sendingValue,
-            });
+        const { result: buyInResult, cost, sendingValue } = await standardBuy(randomBuyer, amount);
+
         const jettonWalletAddress = await fomo4d.getWalletAddress(randomBuyer.address);
 
         expect(buyInResult.transactions).toHaveTransaction({
@@ -142,33 +209,20 @@ describe('Fomo4d', () => {
         const fomo4dWalletBalance = (await fomo4dWallet.getData()).balance;
         expect(fomo4dWalletBalance).toBe(amount);
 
-        const vals = await fomo4d.getContractData();
-        const balance = await fomo4d.getBalance();
-
         // update current state
-        fomo4dValues.rewardPoolBalance += amount * constants.PHASE_0_PRICE;
-        fomo4dValues.lastBuyTime = blockchain.now;
+        fomo4dValues.rewardPoolBalance += cost;
+        fomo4dValues.endTime = blockchain.now! + constants.MAX_GAME_DURATION;
         fomo4dValues.lastBuyerAddress = randomBuyer.address;
         fomo4dValues.totalSupply += amount;
+        fomo4dValues.tokenPrice += divRoundBn(fomo4dValues.tokenPrice * MANTISSA * constants.PRICE_INCREASE_PERMILLAGE, MANTISSA * 1000n);
 
-        // check
-        for (const [key, value] of Object.entries(vals)) {
-            if (key === 'balance') {
-                continue
-            }
-            if (key === 'rewardPoolBalance' || key === 'totalSupply') {
-                expect((value as bigint).toString()).toBe((fomo4dValues[key] as bigint).toString());
-            } else if (key === 'content' || key === 'jettonWalletCode') {
-                expect((value as Cell).toBoc().toString('base64')).toBe((fomo4dValues[key] as Cell).toBoc().toString('base64'));
-            } else if (key === 'lastBuyerAddress' || key === 'adminAddress') {
-                expect((value as Address).toString()).toBe((fomo4dValues[key] as Address).toString());
-            } else {
-                expect(value).toBe(fomo4dValues[key]);
-            }
-        }
+        // check values
+        await checkFomo4dValues(fomo4dValues);
 
         // sanity check
-        expect(balance - contractOriginalBalance).toBeGreaterThan(vals.rewardPoolBalance);
+        const { rewardPoolBalance } = await fomo4d.getContractData();
+        const balance = await fomo4d.getBalance();
+        expect(balance - contractOriginalBalance).toBeGreaterThan(rewardPoolBalance);
         expect(randomBuyer.getBalance()).resolves.toBeGreaterThan(toNano('100') - sendingValue);
     });
 
@@ -190,16 +244,7 @@ describe('Fomo4d', () => {
         });
 
         const amount = 100n;
-        const sendingValue = toNano('0.1') + amount * constants.PHASE_0_PRICE
-        const buyInResult = await fomo4d.sendBuy(
-            randomBuyer.getSender(),
-            randomBuyer.address,
-            amount,
-            {
-                notify: true,
-                returnExcess: true,
-                value: sendingValue,
-            });
+        const { result: buyInResult } = await standardBuy(randomBuyer, amount);
 
         expect(buyInResult.transactions).toHaveTransaction({
             from: randomBuyer.address,
@@ -208,30 +253,14 @@ describe('Fomo4d', () => {
             exitCode: ERR_PAUSED
         });
 
-
-        const vals = await fomo4d.getContractData();
-
         // update current state
         fomo4dValues.paused = true;
 
         // check
-        for (const [key, value] of Object.entries(vals)) {
-            if (key === 'balance') {
-                continue
-            }
-            if (key === 'rewardPoolBalance' || key === 'totalSupply') {
-                expect((value as bigint).toString()).toBe((fomo4dValues[key] as bigint).toString());
-            } else if (key === 'content' || key === 'jettonWalletCode') {
-                expect((value as Cell).toBoc().toString('base64')).toBe((fomo4dValues[key] as Cell).toBoc().toString('base64'));
-            } else if (key === 'lastBuyerAddress' || key === 'adminAddress') {
-                expect((value as Address).toString()).toBe((fomo4dValues[key] as Address).toString());
-            } else {
-                expect(value).toBe(fomo4dValues[key]);
-            }
-        }
+        await checkFomo4dValues(fomo4dValues);
     })
 
-    it('should buy-in if paused then resume', async () => {
+    it('should buy-in if resume after paused ', async () => {
         const fomo4dValues = { ...fomo4dSettings };
 
         const pauseResult = await fomo4d.sendPause(deployer.getSender());
@@ -258,17 +287,20 @@ describe('Fomo4d', () => {
             balance: toNano('100'),
         });
 
+        // go to 1 minutes after
+        blockchain.now = blockchain.now !== undefined ? blockchain.now + 60 : currentTime + 60;
+
         const amount = 100n;
-        const sendingValue = toNano('0.1') + amount * constants.PHASE_0_PRICE
-        const buyInResult = await fomo4d.sendBuy(
-            randomBuyer.getSender(),
-            randomBuyer.address,
-            amount,
-            {
-                notify: true,
-                returnExcess: true,
-                value: sendingValue,
-            });
+
+        // update current state
+        fomo4dValues.rewardPoolBalance += await getCurrentCost(amount);
+        fomo4dValues.endTime += constants.ADD_DURATION_PER_BUY
+        fomo4dValues.lastBuyerAddress = randomBuyer.address;
+        fomo4dValues.totalSupply += amount;
+        fomo4dValues.tokenPrice += divRoundBn(fomo4dValues.tokenPrice * MANTISSA * constants.PRICE_INCREASE_PERMILLAGE, MANTISSA * 1000n);
+
+        // buy
+        const { result: buyInResult } = await standardBuy(randomBuyer, amount);
 
         expect(buyInResult.transactions).toHaveTransaction({
             from: randomBuyer.address,
@@ -276,29 +308,8 @@ describe('Fomo4d', () => {
             success: true,
         });
 
-        const vals = await fomo4d.getContractData();
-
-        // update current state
-        fomo4dValues.rewardPoolBalance += amount * constants.PHASE_0_PRICE;
-        fomo4dValues.lastBuyTime = blockchain.now;
-        fomo4dValues.lastBuyerAddress = randomBuyer.address;
-        fomo4dValues.totalSupply += amount;
-
         // check
-        for (const [key, value] of Object.entries(vals)) {
-            if (key === 'balance') {
-                continue
-            }
-            if (key === 'rewardPoolBalance' || key === 'totalSupply') {
-                expect((value as bigint).toString()).toBe((fomo4dValues[key] as bigint).toString());
-            } else if (key === 'content' || key === 'jettonWalletCode') {
-                expect((value as Cell).toBoc().toString('base64')).toBe((fomo4dValues[key] as Cell).toBoc().toString('base64'));
-            } else if (key === 'lastBuyerAddress' || key === 'adminAddress') {
-                expect((value as Address).toString()).toBe((fomo4dValues[key] as Address).toString());
-            } else {
-                expect(value).toBe(fomo4dValues[key]);
-            }
-        }
+        await checkFomo4dValues(fomo4dValues);
     })
 
     it('should buy-in successfully by many users at random timepoint', async () => {
@@ -310,25 +321,21 @@ describe('Fomo4d', () => {
             balance: toNano('10000'),
         })
 
-        const amount = 1000n;
+        const amount = 500n;
         for (const randomBuyer of randomBuyers) {
             // set random time after
-            const timeDelta = ~~(Math.random() * (constants.DURATION_UNTIL_END - 1));
+            const timeDelta = ~~(Math.random() * constants.ADD_DURATION_PER_BUY) + 1;
             blockchain.now = blockchain.now !== undefined ? blockchain.now + timeDelta : currentTime + timeDelta + 1;
 
-            // update here
+            // update current state
             fomo4dValues.rewardPoolBalance += await getCurrentCost(amount);
+            fomo4dValues.endTime = Math.min(blockchain.now + constants.MAX_GAME_DURATION, fomo4dValues.endTime + constants.ADD_DURATION_PER_BUY);
+            fomo4dValues.lastBuyerAddress = randomBuyer.address;
+            fomo4dValues.totalSupply += amount;
+            fomo4dValues.tokenPrice += divRoundBn(fomo4dValues.tokenPrice * MANTISSA * constants.PRICE_INCREASE_PERMILLAGE, MANTISSA * 1000n);
 
-            const sendingValue = toNano('0.1') + await getCurrentCost(amount);
-            const buyInResult = await fomo4d.sendBuy(
-                randomBuyer.getSender(),
-                randomBuyer.address,
-                amount,
-                {
-                    notify: true,
-                    returnExcess: true,
-                    value: sendingValue,
-                });
+            // buy
+            const { result: buyInResult } = await standardBuy(randomBuyer, amount);
             const jettonWalletAddress = await fomo4d.getWalletAddress(randomBuyer.address);
 
             expect(buyInResult.transactions).toHaveTransaction({
@@ -343,54 +350,27 @@ describe('Fomo4d', () => {
             })
         }
 
-        const vals = await fomo4d.getContractData();
-        const balance = await fomo4d.getBalance();
-
-        // update current state
-        fomo4dValues.lastBuyTime = blockchain.now;
-        fomo4dValues.lastBuyerAddress = randomBuyers[randomBuyers.length - 1].address;
-        fomo4dValues.totalSupply += BigInt(totalBuyers) * amount;
-
         // check
-        for (const [key, value] of Object.entries(vals)) {
-            if (key === 'balance') {
-                continue
-            }
-            if (key === 'rewardPoolBalance' || key === 'totalSupply') {
-                expect((value as bigint).toString()).toBe((fomo4dValues[key] as bigint).toString());
-            } else if (key === 'content' || key === 'jettonWalletCode') {
-                expect((value as Cell).toBoc().toString('base64')).toBe((fomo4dValues[key] as Cell).toBoc().toString('base64'));
-            } else if (key === 'lastBuyerAddress' || key === 'adminAddress') {
-                expect((value as Address).toString()).toBe((fomo4dValues[key] as Address).toString());
-            } else {
-                expect(value).toBe(fomo4dValues[key]);
-            }
-        }
+        await checkFomo4dValues(fomo4dValues);
 
         // sanity check
-        expect(balance - contractOriginalBalance).toBeGreaterThan(vals.rewardPoolBalance);
+        const { rewardPoolBalance } = await fomo4d.getContractData();
+        const balance = await fomo4d.getBalance();
+        expect(balance - contractOriginalBalance).toBeGreaterThan(rewardPoolBalance);
     });
 
     it('should not buy-in if game ended', async () => {
         const fomo4dValues = { ...fomo4dSettings };
 
-        blockchain.now = fomo4dValues.startTime + constants.DURATION_UNTIL_END + 1;
+        blockchain.now = fomo4dValues.endTime;
 
         const randomBuyer = await blockchain.treasury('randomBuyer', {
             balance: toNano('100'),
         });
 
+
         const amount = 100n;
-        const sendingValue = toNano('0.1') + amount * constants.PHASE_0_PRICE
-        const buyInResult = await fomo4d.sendBuy(
-            randomBuyer.getSender(),
-            randomBuyer.address,
-            amount,
-            {
-                notify: true,
-                returnExcess: true,
-                value: sendingValue,
-            });
+        const { result: buyInResult } = await standardBuy(randomBuyer, amount);
 
         expect(buyInResult.transactions).toHaveTransaction({
             from: randomBuyer.address,
@@ -399,45 +379,21 @@ describe('Fomo4d', () => {
             exitCode: ERR_GAME_ENDED
         });
 
-        const vals = await fomo4d.getContractData();
-
         // check
-        for (const [key, value] of Object.entries(vals)) {
-            if (key === 'balance') {
-                continue
-            }
-            if (key === 'rewardPoolBalance' || key === 'totalSupply') {
-                expect((value as bigint).toString()).toBe((fomo4dValues[key] as bigint).toString());
-            } else if (key === 'content' || key === 'jettonWalletCode') {
-                expect((value as Cell).toBoc().toString('base64')).toBe((fomo4dValues[key] as Cell).toBoc().toString('base64'));
-            } else if (key === 'lastBuyerAddress' || key === 'adminAddress') {
-                expect((value as Address).toString()).toBe((fomo4dValues[key] as Address).toString());
-            } else {
-                expect(value).toBe(fomo4dValues[key]);
-            }
-        }
+        await checkFomo4dValues(fomo4dValues);
     })
 
     it('should not buy-in if game not started', async () => {
         const fomo4dValues = { ...fomo4dSettings };
 
-        blockchain.now = fomo4dValues.startTime - 1;
+        blockchain.now = fomo4dValues.startTime - 1; // back to the past, not started
 
         const randomBuyer = await blockchain.treasury('randomBuyer', {
             balance: toNano('100'),
         });
 
         const amount = 100n;
-        const sendingValue = toNano('0.1') + amount * constants.PHASE_0_PRICE
-        const buyInResult = await fomo4d.sendBuy(
-            randomBuyer.getSender(),
-            randomBuyer.address,
-            amount,
-            {
-                notify: true,
-                returnExcess: true,
-                value: sendingValue,
-            });
+        const { result: buyInResult } = await standardBuy(randomBuyer, amount);
 
         expect(buyInResult.transactions).toHaveTransaction({
             from: randomBuyer.address,
@@ -446,23 +402,8 @@ describe('Fomo4d', () => {
             exitCode: ERR_NOT_STARTED
         });
 
-        const vals = await fomo4d.getContractData();
-
         // check
-        for (const [key, value] of Object.entries(vals)) {
-            if (key === 'balance') {
-                continue
-            }
-            if (key === 'rewardPoolBalance' || key === 'totalSupply') {
-                expect((value as bigint).toString()).toBe((fomo4dValues[key] as bigint).toString());
-            } else if (key === 'content' || key === 'jettonWalletCode') {
-                expect((value as Cell).toBoc().toString('base64')).toBe((fomo4dValues[key] as Cell).toBoc().toString('base64'));
-            } else if (key === 'lastBuyerAddress' || key === 'adminAddress') {
-                expect((value as Address).toString()).toBe((fomo4dValues[key] as Address).toString());
-            } else {
-                expect(value).toBe(fomo4dValues[key]);
-            }
-        }
+        await checkFomo4dValues(fomo4dValues);
     })
 
     it('should claim reward successfully by many users', async () => {
@@ -473,25 +414,19 @@ describe('Fomo4d', () => {
             balance: toNano('10000'),
         })
 
-        const amount = 1000n;
+        const amount = 500n;
         for (let i = 0; i < totalBuyers; i++) {
             const randomBuyer = randomBuyers[i];
             // update here
             fomo4dValues.rewardPoolBalance += await getCurrentCost(amount);
-            fomo4dValues.lastBuyTime = blockchain.now;
+            fomo4dValues.endTime = Math.min(blockchain.now! + constants.MAX_GAME_DURATION, fomo4dValues.endTime + constants.ADD_DURATION_PER_BUY);
             fomo4dValues.lastBuyerAddress = randomBuyer.address;
             fomo4dValues.totalSupply += amount;
+            fomo4dValues.tokenPrice += divRoundBn(fomo4dValues.tokenPrice * MANTISSA * constants.PRICE_INCREASE_PERMILLAGE, MANTISSA * 1000n);
 
-            const sendingValue = toNano('0.1') + await getCurrentCost(amount);
-            const buyInResult = await fomo4d.sendBuy(
-                randomBuyer.getSender(),
-                randomBuyer.address,
-                amount,
-                {
-                    notify: true,
-                    returnExcess: true,
-                    value: sendingValue,
-                });
+            // buy
+            const { result: buyInResult } = await standardBuy(randomBuyer, amount);
+
             const jettonWalletAddress = await fomo4d.getWalletAddress(randomBuyer.address);
 
             expect(buyInResult.transactions).toHaveTransaction({
@@ -507,23 +442,17 @@ describe('Fomo4d', () => {
         }
 
         // end game
-        blockchain.now = blockchain.now !== undefined ? blockchain.now + constants.DURATION_UNTIL_END + 1 : fomo4dValues.startTime + constants.DURATION_UNTIL_END + 1;
+        blockchain.now = fomo4dValues.endTime;
 
-        const sendingValue = toNano('0.1');
-        const fwdFee = toNano('0.006');
+        // claim
+        const fwdFee = toNano('0.006'); // assume the forwarding fee is 0.006 TON
         for (let i = 0; i < totalBuyers; i++) {
             const randomBuyer = randomBuyers[i];
 
+            const { result: claimResult } = await standardClaim(randomBuyer);
+
             const jettonWalletAddress = await fomo4d.getWalletAddress(randomBuyer.address);
             const fomo4dWallet = blockchain.openContract(JettonWallet.createFromAddress(jettonWalletAddress));
-            const claimResult = await fomo4dWallet.sendBurn(
-                randomBuyer.getSender(),
-                amount,
-                {
-                    returnExcess: true,
-                    value: sendingValue,
-                });
-
             expect(claimResult.transactions).toHaveTransaction({
                 from: randomBuyer.address,
                 to: fomo4dWallet.address,
@@ -543,27 +472,13 @@ describe('Fomo4d', () => {
                 op: OP_REWARD,
                 value: (x) => BigInt(x ?? 0) >= getRewardTonAmount(amount, amount * BigInt(totalBuyers), fomo4dValues.rewardPoolBalance, constants.ALL_OTHERS_PERCENTAGE) - fwdFee
             })
-
-            if (i === 0) {
-                fomo4dValues.adminClaimed = true;
-                expect(claimResult.transactions).toHaveTransaction({
-                    from: fomo4d.address,
-                    to: deployer.address,
-                    success: true,
-                    op: OP_REWARD,
-                    value: (x) => BigInt(x ?? 0) >= getRewardTonAmount(1n, 1n, fomo4dValues.rewardPoolBalance, constants.DEV_PERCENTAGE) - fwdFee
-                })
-            }
         }
 
         // last buyer claim
         const lastBuyer = randomBuyers[totalBuyers - 1];
-        expect(lastBuyer.address.toString()).toBe(fomo4dValues.lastBuyerAddress.toString());
-        const lastClaimResult = await fomo4d.sendClaim(
-            lastBuyer.getSender(),
-            {
-                value: sendingValue,
-            });
+        const { result: lastClaimResult, sendingValue } = await directClaim(lastBuyer);
+
+        // update lastBuyerClaimed
         fomo4dValues.lastBuyerClaimed = true;
 
         expect(lastClaimResult.transactions).toHaveTransaction({
@@ -580,23 +495,26 @@ describe('Fomo4d', () => {
             value: (x) => BigInt(x ?? 0) >= getRewardTonAmount(1n, 1n, fomo4dValues.rewardPoolBalance, constants.LAST_BUYER_PERCENTAGE) - fwdFee + sendingValue
         })
 
-        const vals = await fomo4d.getContractData();
+        // check
+        await checkFomo4dValues(fomo4dValues);
+
+        // wait a while later
+        blockchain.now = fomo4dValues.endTime + constants.ADMIN_WITHDRAW_DELAY;
+
+        // admin withdraw
+        const adminWithdrawResult = await fomo4d.sendTouch(deployer.getSender());
+
+        expect(adminWithdrawResult.transactions).toHaveTransaction({
+            from: fomo4d.address,
+            to: deployer.address,
+            success: true,
+            op: OP_REWARD,
+            value: (x) => BigInt(x ?? 0) >= getRewardTonAmount(1n, 1n, fomo4dValues.rewardPoolBalance, constants.DEV_PERCENTAGE) - fwdFee
+        })
 
         // check
-        for (const [key, value] of Object.entries(vals)) {
-            if (key === 'balance') {
-                continue
-            }
-            if (key === 'rewardPoolBalance' || key === 'totalSupply') {
-                expect((value as bigint).toString()).toBe((fomo4dValues[key] as bigint).toString());
-            } else if (key === 'content' || key === 'jettonWalletCode') {
-                expect((value as Cell).toBoc().toString('base64')).toBe((fomo4dValues[key] as Cell).toBoc().toString('base64'));
-            } else if (key === 'lastBuyerAddress' || key === 'adminAddress') {
-                expect((value as Address).toString()).toBe((fomo4dValues[key] as Address).toString());
-            } else {
-                expect(value).toBe(fomo4dValues[key]);
-            }
-        }
+        const { adminClaimed } = await fomo4d.getContractData();
+        expect(adminClaimed).toBe(true);
     });
 
     it('should fail claim reward before game ends', async () => {
@@ -607,25 +525,19 @@ describe('Fomo4d', () => {
             balance: toNano('10000'),
         })
 
-        const amount = 1000n;
+        // buy
+        const amount = 500n;
         for (let i = 0; i < totalBuyers; i++) {
             const randomBuyer = randomBuyers[i];
             // update here
             fomo4dValues.rewardPoolBalance += await getCurrentCost(amount);
-            fomo4dValues.lastBuyTime = blockchain.now;
+            fomo4dValues.endTime = Math.min(blockchain.now! + constants.MAX_GAME_DURATION, fomo4dValues.endTime + constants.ADD_DURATION_PER_BUY);
             fomo4dValues.lastBuyerAddress = randomBuyer.address;
             fomo4dValues.totalSupply += amount;
+            fomo4dValues.tokenPrice = fomo4dValues.tokenPrice * (MANTISSA + constants.PRICE_INCREASE_PERMILLAGE * MANTISSA_PERMILLE) / MANTISSA;
 
-            const sendingValue = toNano('0.1') + await getCurrentCost(amount);
-            const buyInResult = await fomo4d.sendBuy(
-                randomBuyer.getSender(),
-                randomBuyer.address,
-                amount,
-                {
-                    notify: true,
-                    returnExcess: true,
-                    value: sendingValue,
-                });
+            const { result: buyInResult } = await standardBuy(randomBuyer, amount);
+
             const jettonWalletAddress = await fomo4d.getWalletAddress(randomBuyer.address);
 
             expect(buyInResult.transactions).toHaveTransaction({
@@ -640,21 +552,14 @@ describe('Fomo4d', () => {
             })
         }
 
-        const sendingValue = toNano('0.1');
-        const fwdFee = toNano('0.006');
+        // claim
         for (let i = 0; i < totalBuyers; i++) {
             const randomBuyer = randomBuyers[i];
 
+            const { result: claimResult } = await standardClaim(randomBuyer);
+
             const jettonWalletAddress = await fomo4d.getWalletAddress(randomBuyer.address);
             const fomo4dWallet = blockchain.openContract(JettonWallet.createFromAddress(jettonWalletAddress));
-            const claimResult = await fomo4dWallet.sendBurn(
-                randomBuyer.getSender(),
-                amount,
-                {
-                    returnExcess: true,
-                    value: sendingValue,
-                });
-
             expect(claimResult.transactions).toHaveTransaction({
                 from: randomBuyer.address,
                 to: fomo4dWallet.address,
@@ -665,6 +570,7 @@ describe('Fomo4d', () => {
                 from: fomo4dWallet.address,
                 to: fomo4d.address,
                 success: false,
+                op: OP_CLAIM,
                 exitCode: ERR_GAME_NOT_ENDED
             });
             expect(claimResult.transactions).toHaveTransaction({
@@ -674,28 +580,15 @@ describe('Fomo4d', () => {
                 op: 0xffffffff
             });
 
+            // the burnt tokens should be restored
             const vals = await fomo4dWallet.getData();
             expect(vals.balance).toBe(amount);
-
-            if (i === 0) {
-                expect(claimResult.transactions).not.toHaveTransaction({
-                    from: fomo4d.address,
-                    to: deployer.address,
-                    success: true,
-                    op: OP_REWARD,
-                    value: (x) => BigInt(x ?? 0) >= getRewardTonAmount(1n, 1n, fomo4dValues.rewardPoolBalance, constants.DEV_PERCENTAGE) - fwdFee
-                })
-            }
         }
 
         // last buyer claim
         const lastBuyer = randomBuyers[totalBuyers - 1];
-        expect(lastBuyer.address.toString()).toBe(fomo4dValues.lastBuyerAddress.toString());
-        const lastClaimResult = await fomo4d.sendClaim(
-            lastBuyer.getSender(),
-            {
-                value: sendingValue,
-            });
+
+        const { result: lastClaimResult } = await directClaim(lastBuyer);
 
         expect(lastClaimResult.transactions).toHaveTransaction({
             from: lastBuyer.address,
@@ -705,22 +598,16 @@ describe('Fomo4d', () => {
             exitCode: ERR_GAME_NOT_ENDED
         })
 
-        const vals = await fomo4d.getContractData();
+        // admin rug
+        const adminRugResult = await fomo4d.sendTouch(deployer.getSender());
+        expect(adminRugResult.transactions).not.toHaveTransaction({
+            from: fomo4d.address,
+            to: deployer.address,
+            success: true,
+            op: OP_REWARD
+        })
 
         // check
-        for (const [key, value] of Object.entries(vals)) {
-            if (key === 'balance') {
-                continue
-            }
-            if (key === 'rewardPoolBalance' || key === 'totalSupply') {
-                expect((value as bigint).toString()).toBe((fomo4dValues[key] as bigint).toString());
-            } else if (key === 'content' || key === 'jettonWalletCode') {
-                expect((value as Cell).toBoc().toString('base64')).toBe((fomo4dValues[key] as Cell).toBoc().toString('base64'));
-            } else if (key === 'lastBuyerAddress' || key === 'adminAddress') {
-                expect((value as Address).toString()).toBe((fomo4dValues[key] as Address).toString());
-            } else {
-                expect(value).toBe(fomo4dValues[key]);
-            }
-        }
+        await checkFomo4dValues(fomo4dValues);
     });
 });

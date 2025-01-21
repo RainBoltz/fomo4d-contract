@@ -3,6 +3,7 @@ const OP_CLAIM  = 0x000c1a13;
 const OP_FORCE_END  = 0x00000e2d;
 const OP_SYSTEM_PAUSE = 0x0009a45e;
 const OP_SYSTEM_RESUME = 0x007e543e;
+const OP_ADMIN_RECOVER_MONEY = 0x06ec02e6;
 
 const OP_CHANGE_ADMIN = 0x00c4a29e;
 

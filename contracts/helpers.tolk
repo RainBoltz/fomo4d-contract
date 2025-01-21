@@ -1,26 +1,5 @@
 import "params.tolk"
 
-// fomo4d
-@inline
-fun calculateTokenPrice(timeDelta: int): int {
-    if(timeDelta >= TIME_THRESHOLD_4) {
-        return PHASE_4_PRICE;
-    } else if(timeDelta >= TIME_THRESHOLD_3) {
-        return PHASE_3_PRICE;
-    } else if(timeDelta >= TIME_THRESHOLD_2) {
-        return PHASE_2_PRICE;
-    } else if(timeDelta >= TIME_THRESHOLD_1) {
-        return PHASE_1_PRICE;
-    } else {
-        return PHASE_0_PRICE;
-    }
-}
-
-@inline
-fun calculateTokenCost(tokenAmount: int, currentTime: int, startTime: int): int {
-    return calculateTokenPrice(currentTime - startTime) * tokenAmount;
-}
-
 // jetton
 @inline
 fun packJettonWalletData(balance: int, ownerAddress: slice, jettonMasterAddress: slice, jettonWalletCode: cell) {
