@@ -1,21 +1,39 @@
-import { toNano } from '@ton/core';
-import { Fomo4D } from '../wrappers/Fomo4d';
+import { toNano, beginCell } from '@ton/core';
+import { Fomo4d } from '../wrappers/Fomo4d';
 import { compile, NetworkProvider } from '@ton/blueprint';
 
 export async function run(provider: NetworkProvider) {
-    const fomo4D = provider.open(
-        Fomo4D.createFromConfig(
+    const jettonContent = beginCell().storeUint(1, 8).storeStringTail("https://gist.githubusercontent.com/thewildanimal/8936433cd2df59caca7324a4aec32b5f/raw/35138049d25c67c74df7f45b631ae42e0395ee14/fomo4d-test.json").endCell()
+    const deployerAddress = provider.sender().address!;
+    const initTokenPrice = toNano("0.001")
+    const startTime = ~~(Date.parse("2025-01-23T06:40:00.000")/1000);
+    const contractId = 10809;
+    const walletCode = await compile('JettonWallet');
+    const MAX_GAME_DURATION = 60 * 60;
+
+    const fomo4d = provider.open(
+        Fomo4d.createFromConfig(
             {
-                id: Math.floor(Math.random() * 10000),
-                counter: 0,
+                id: contractId,
+                startTime: startTime,
+                rewardPoolBalance: 0n,
+                tokenPrice: initTokenPrice,
+                endTime: startTime + MAX_GAME_DURATION,
+                lastBuyerAddress: deployerAddress,
+                lastBuyerClaimed: false,
+                adminClaimed: false,
+                paused: false,
+                totalSupply: 0n,
+                adminAddress: deployerAddress,
+                content: jettonContent,
+                jettonWalletCode: walletCode,
             },
-            await compile('Fomo4D')
+            await compile('Fomo4d')
         )
     );
 
-    await fomo4D.sendDeploy(provider.sender(), toNano('0.05'));
+    await fomo4d.sendDeploy(provider.sender(), toNano('0.05'));
 
-    await provider.waitForDeploy(fomo4D.address);
+    await provider.waitForDeploy(fomo4d.address);
 
-    console.log('ID', await fomo4D.getID());
 }

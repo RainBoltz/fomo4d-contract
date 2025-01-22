@@ -84,7 +84,7 @@ fun mintTokens(toAddress: slice, amount: int, masterMsg: cell) {
             .storeRef(masterMsg)
             .endCell();
 
-    sendRawMessage(msg, SEND_MODE_PAY_FEES_SEPARATELY); // pay transfer fees separately, revert on errors
+    sendRawMessage(msg, SEND_MODE_REGULAR); // revert on errors
 }
 
 // onInternalMessage is the main entrypoint; it's called when a contract receives an internal message from other contracts
@@ -133,8 +133,9 @@ fun onInternalMessage(myBalance: int, msgValue: int, msgFull: cell, msgBody: sli
         val tokenCost: int = tokenAmount * ctxTokenPrice;
 
         // buyer should cover all fees: jetton_wallet + fwd_fee + gas_consumption
-        val leastPayValue: int = amount + fwdFee + MIN_GAS_CONSUMPTION + tokenCost;
-        assert(msgValue >= leastPayValue, ERR_VALUE_NOT_ENOUGH);
+        val tokenCostWithGasConsumption: int = tokenCost + MIN_GAS_CONSUMPTION;
+        val leastReceivedValue: int = amount + fwdFee + tokenCostWithGasConsumption;
+        assert(msgValue >= leastReceivedValue, ERR_VALUE_NOT_ENOUGH);
 
         // update contexts
         ctxRewardPoolBalance = ctxRewardPoolBalance + tokenCost;
@@ -143,7 +144,7 @@ fun onInternalMessage(myBalance: int, msgValue: int, msgFull: cell, msgBody: sli
         ctxLastBuyerAddress = senderAddress;
         ctxTokenPrice = mulDivRound(ctxTokenPrice, 1000 + PRICE_INCREASE_PERMILLAGE, 1000);
 
-        mintTokens(toAddress, amount, masterMsg);
+        mintTokens(toAddress, msgValue - tokenCostWithGasConsumption, masterMsg);
 
         saveData();
         return;
@@ -240,7 +241,7 @@ fun onInternalMessage(myBalance: int, msgValue: int, msgFull: cell, msgBody: sli
     if (currentTime >= ctxEndTime + ADMIN_WITHDRAW_DELAY){
         ctxAdminClaimed = TRUE;
         saveData();
-        
+
         var msg = beginCell()
                 .storeUint(0x10, 6) // nobounce - int_msg_info$0 ihr_disabled:Bool bounce:Bool bounced:Bool src:MsgAddress -> 011000
                 .storeSlice(ctxAdminAddress)
