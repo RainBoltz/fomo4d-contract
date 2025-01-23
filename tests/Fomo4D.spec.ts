@@ -120,7 +120,7 @@ describe('Fomo4d', () => {
         blockchain.now = currentTime - 60 * 60 * 24 * 365; // we deploy this contract 1 year ago
         deployer = await blockchain.treasury('deployer');
         const jettonContent = Cell.fromHex('b5ee9c720101020100910001fe0168747470733a2f2f676973742e67697468756275736572636f6e74656e742e636f6d2f5261696e426f6c747a2f38646465663639656439623032626630383763313438336665306363653939382f7261772f333662653365666461366262393938613465653339356466323062386635313639343738326637352f78746f01001a6e2d746573742d312e6a736f6e');
-        const MAX_GAME_DURATION = 60 * 5;
+        const MAX_GAME_DURATION = 60 * 60 * 24;
         const INIT_TOKEN_PRICE = 1000000n; // 0.001 TON
 
         fomo4dSettings = {

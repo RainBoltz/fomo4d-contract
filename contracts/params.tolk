@@ -2,9 +2,9 @@
 const PRICE_INCREASE_PERMILLAGE = 2; // 0.2%
 
 // game
-const MAX_GAME_DURATION = 60 * 5; // 1 hr
-const ADD_DURATION_PER_BUY = 60 * 5; // 5 min
-const ADMIN_WITHDRAW_DELAY = 0; // 1 day
+const MAX_GAME_DURATION = 60 * 60 * 24; // 1 day
+const ADD_DURATION_PER_BUY = 60 * 60; // 1 hr
+const ADMIN_WITHDRAW_DELAY = 60 * 60 * 24; // 1 day
 
 // rewards
 const DEV_PERCENTAGE = 15; // 15%
