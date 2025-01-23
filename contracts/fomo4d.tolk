@@ -133,7 +133,7 @@ fun onInternalMessage(myBalance: int, msgValue: int, msgFull: cell, msgBody: sli
         val tokenCost: int = tokenAmount * ctxTokenPrice;
 
         // buyer should cover all fees: jetton_wallet + fwd_fee + gas_consumption
-        val tokenCostWithGasConsumption: int = tokenCost + MIN_GAS_CONSUMPTION;
+        val tokenCostWithGasConsumption: int = tokenCost + TOTAL_GAS_CONSUMPTION;
         val leastReceivedValue: int = amount + fwdFee + tokenCostWithGasConsumption;
         assert(msgValue >= leastReceivedValue, ERR_VALUE_NOT_ENOUGH);
 
@@ -191,7 +191,7 @@ fun onInternalMessage(myBalance: int, msgValue: int, msgFull: cell, msgBody: sli
                     .storeUint(0, 1 + 4 + 4 + 64 + 32 + 1 + 1)
                     .storeMessageOp(OP_REWARD)
                     .storeMessageQueryId(queryId);
-            sendRawMessage(msg.endCell(), SEND_MODE_IGNORE_ERRORS + SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
+            sendRawMessage(msg.endCell(), SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
         }
         return;
     }

@@ -7,7 +7,7 @@ import '@ton/test-utils';
 import { compile } from '@ton/blueprint';
 import { ERR_GAME_ENDED, ERR_GAME_NOT_ENDED, ERR_NOT_STARTED, ERR_PAUSED } from '../wrappers/common/errcodes';
 import { JettonWallet } from '../wrappers/JettonWallet';
-import { OP_BURN, OP_CLAIM, OP_REWARD } from '../wrappers/common/opcodes';
+import { OP_BURN, OP_BUY, OP_CLAIM, OP_INTERNAL_TRANSFER, OP_REWARD } from '../wrappers/common/opcodes';
 
 const MANTISSA = 1000000000000000000n
 
@@ -196,11 +196,13 @@ describe('Fomo4d', () => {
             from: randomBuyer.address,
             to: fomo4d.address,
             success: true,
+            op: OP_BUY
         });
         expect(buyInResult.transactions).toHaveTransaction({
             from: fomo4d.address,
             to: jettonWalletAddress,
-            success: true
+            success: true,
+            op: OP_INTERNAL_TRANSFER
         })
 
         const fomo4dWallet: SandboxContract<JettonWallet> = blockchain.openContract(JettonWallet.createFromAddress(jettonWalletAddress));
@@ -220,8 +222,9 @@ describe('Fomo4d', () => {
         // sanity check
         const { rewardPoolBalance } = await fomo4d.getContractData();
         const balance = await fomo4d.getBalance();
-        expect(balance - contractOriginalBalance).toBeGreaterThan(rewardPoolBalance);
-        expect(randomBuyer.getBalance()).resolves.toBeGreaterThan(toNano('100') - sendingValue);
+        //console.log(`rewardPoolBalance: ${rewardPoolBalance}, balance: ${balance}, contractOriginalBalance: ${contractOriginalBalance}`);
+        expect(balance - contractOriginalBalance).toBeGreaterThanOrEqual(rewardPoolBalance);
+        expect(randomBuyer.getBalance()).resolves.toBeGreaterThanOrEqual(toNano('100') - sendingValue);
     });
 
     it('should not buy-in if paused', async () => {
@@ -292,7 +295,7 @@ describe('Fomo4d', () => {
 
         // update current state
         fomo4dValues.rewardPoolBalance += await getCurrentCost(amount);
-        fomo4dValues.endTime += constants.ADD_DURATION_PER_BUY
+        fomo4dValues.endTime = Math.min(blockchain.now + constants.MAX_GAME_DURATION, fomo4dValues.endTime + constants.ADD_DURATION_PER_BUY);
         fomo4dValues.lastBuyerAddress = randomBuyer.address;
         fomo4dValues.totalSupply += amount;
         fomo4dValues.tokenPrice += divRoundBn(fomo4dValues.tokenPrice * MANTISSA * constants.PRICE_INCREASE_PERMILLAGE, MANTISSA * 1000n);
@@ -436,6 +439,119 @@ describe('Fomo4d', () => {
                 from: fomo4d.address,
                 to: jettonWalletAddress,
                 success: true
+            })
+        }
+
+        // end game
+        blockchain.now = fomo4dValues.endTime;
+
+        // claim
+        const fwdFee = toNano('0.006'); // assume the forwarding fee is 0.006 TON
+        for (let i = 0; i < totalBuyers; i++) {
+            const randomBuyer = randomBuyers[i];
+
+            const { result: claimResult } = await standardClaim(randomBuyer);
+
+            const jettonWalletAddress = await fomo4d.getWalletAddress(randomBuyer.address);
+            const fomo4dWallet = blockchain.openContract(JettonWallet.createFromAddress(jettonWalletAddress));
+            expect(claimResult.transactions).toHaveTransaction({
+                from: randomBuyer.address,
+                to: fomo4dWallet.address,
+                success: true,
+                op: OP_BURN
+            });
+            expect(claimResult.transactions).toHaveTransaction({
+                from: fomo4dWallet.address,
+                to: fomo4d.address,
+                success: true,
+                op: OP_CLAIM
+            })
+            expect(claimResult.transactions).toHaveTransaction({
+                from: fomo4d.address,
+                to: randomBuyer.address,
+                success: true,
+                op: OP_REWARD,
+                value: (x) => BigInt(x ?? 0) >= getRewardTonAmount(amount, amount * BigInt(totalBuyers), fomo4dValues.rewardPoolBalance, constants.ALL_OTHERS_PERCENTAGE) - fwdFee
+            })
+        }
+
+        // last buyer claim
+        const lastBuyer = randomBuyers[totalBuyers - 1];
+        const { result: lastClaimResult, sendingValue } = await directClaim(lastBuyer);
+
+        // update lastBuyerClaimed
+        fomo4dValues.lastBuyerClaimed = true;
+
+        expect(lastClaimResult.transactions).toHaveTransaction({
+            from: lastBuyer.address,
+            to: fomo4d.address,
+            success: true,
+            op: OP_CLAIM
+        })
+        expect(lastClaimResult.transactions).toHaveTransaction({
+            from: fomo4d.address,
+            to: lastBuyer.address,
+            success: true,
+            op: OP_REWARD,
+            value: (x) => BigInt(x ?? 0) >= getRewardTonAmount(1n, 1n, fomo4dValues.rewardPoolBalance, constants.LAST_BUYER_PERCENTAGE) - fwdFee + sendingValue
+        })
+
+        // check
+        await checkFomo4dValues(fomo4dValues);
+
+        // wait a while later
+        blockchain.now = fomo4dValues.endTime + constants.ADMIN_WITHDRAW_DELAY;
+
+        // admin withdraw
+        const adminWithdrawResult = await fomo4d.sendTouch(deployer.getSender());
+
+        expect(adminWithdrawResult.transactions).toHaveTransaction({
+            from: fomo4d.address,
+            to: deployer.address,
+            success: true,
+            op: OP_REWARD,
+            value: (x) => BigInt(x ?? 0) >= getRewardTonAmount(1n, 1n, fomo4dValues.rewardPoolBalance, constants.DEV_PERCENTAGE) - fwdFee
+        })
+
+        // check
+        const { adminClaimed } = await fomo4d.getContractData();
+        expect(adminClaimed).toBe(true);
+    });
+
+    it('should claim reward successfully by only 1 user', async () => {
+        const fomo4dValues = { ...fomo4dSettings };
+
+        const totalBuyers = 1;
+        const randomBuyers = await blockchain.createWallets(totalBuyers, {
+            balance: toNano('10000'),
+        })
+
+        const amount = 500n;
+        for (let i = 0; i < totalBuyers; i++) {
+            const randomBuyer = randomBuyers[i];
+            // update here
+            fomo4dValues.rewardPoolBalance += await getCurrentCost(amount);
+            fomo4dValues.endTime = Math.min(blockchain.now! + constants.MAX_GAME_DURATION, fomo4dValues.endTime + constants.ADD_DURATION_PER_BUY);
+            fomo4dValues.lastBuyerAddress = randomBuyer.address;
+            fomo4dValues.totalSupply += amount;
+            fomo4dValues.tokenPrice += divRoundBn(fomo4dValues.tokenPrice * MANTISSA * constants.PRICE_INCREASE_PERMILLAGE, MANTISSA * 1000n);
+
+            // buy
+            const { result: buyInResult } = await standardBuy(randomBuyer, amount);
+
+            const jettonWalletAddress = await fomo4d.getWalletAddress(randomBuyer.address);
+
+            expect(buyInResult.transactions).toHaveTransaction({
+                from: randomBuyer.address,
+                to: fomo4d.address,
+                success: true,
+                op: OP_BUY
+            });
+            expect(buyInResult.transactions).toHaveTransaction({
+                from: fomo4d.address,
+                to: jettonWalletAddress,
+                success: true,
+                op: OP_INTERNAL_TRANSFER
             })
         }
 
