@@ -98,6 +98,24 @@ fun onInternalMessage(myBalance: int, msgValue: int, msgFull: cell, msgBody: sli
     if (isMessageBounced(flags)) { // ignore all bounced messages
         return;
     }
+    
+    loadData(); // here we populate the storage variables
+    val currentTime: int = now();
+
+    // after ADMIN_WITHDRAW_DELAY time, admin can withdraw by touch
+    if (currentTime >= ctxEndTime + ADMIN_WITHDRAW_DELAY){
+        ctxAdminClaimed = TRUE;
+        saveData();
+
+        var msg = beginCell()
+                .storeUint(0x10, 6) // nobounce - int_msg_info$0 ihr_disabled:Bool bounce:Bool bounced:Bool src:MsgAddress -> 011000
+                .storeSlice(ctxAdminAddress)
+                .storeCoins(0)
+                .storeUint(0, 1 + 4 + 4 + 64 + 32 + 1 + 1)
+                .storeMessageOp(OP_REWARD);
+        sendRawMessage(msg.endCell(), SEND_MODE_IGNORE_ERRORS + SEND_MODE_CARRY_ALL_BALANCE);
+        return;
+    }
 
     val senderAddress = cs.loadAddress();
     cs.loadAddress(); // skip dst
@@ -108,9 +126,6 @@ fun onInternalMessage(myBalance: int, msgValue: int, msgFull: cell, msgBody: sli
 
     val op: int = msgBody.loadMessageOp(); // by convention, the first 32 bits of incoming message is the op
     val queryId: int = msgBody.loadMessageQueryId(); // also by convention, the next 64 bits contain the "query id", although this is not always the case
-
-    loadData(); // here we populate the storage variables
-    val currentTime: int = now();
 
     if (op == OP_BUY) {
         // check if the game is started
@@ -234,22 +249,6 @@ fun onInternalMessage(myBalance: int, msgValue: int, msgFull: cell, msgBody: sli
                 .storeMessageOp(OP_EXCESSES)
                 .storeMessageQueryId(queryId);
         sendRawMessage(msg.endCell(), SEND_MODE_IGNORE_ERRORS + SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
-        return;
-    }
-
-    // after ADMIN_WITHDRAW_DELAY time, admin can withdraw by touch
-    if (currentTime >= ctxEndTime + ADMIN_WITHDRAW_DELAY){
-        ctxAdminClaimed = TRUE;
-        saveData();
-
-        var msg = beginCell()
-                .storeUint(0x10, 6) // nobounce - int_msg_info$0 ihr_disabled:Bool bounce:Bool bounced:Bool src:MsgAddress -> 011000
-                .storeSlice(ctxAdminAddress)
-                .storeCoins(0)
-                .storeUint(0, 1 + 4 + 4 + 64 + 32 + 1 + 1)
-                .storeMessageOp(OP_REWARD)
-                .storeMessageQueryId(queryId);
-        sendRawMessage(msg.endCell(), SEND_MODE_IGNORE_ERRORS + SEND_MODE_CARRY_ALL_BALANCE);
         return;
     }
 
