@@ -17,6 +17,32 @@ fomo3d on TON Blockchain
 - 贏家（最後買 token 的人）要直接對合約請求獎勵
 - 遊戲結束一段時間之後，官方有權力沒收獎金（admin可以回收合約內所有資金），所以遊戲結束要記得領取
 
+### 改進空間
+- token 價格上升是基於「購買次數」，但「單次購買數量」沒有上限
+- params 是寫死的，無法動態修改
+- 目前沒有使用 `raw_reserve` 函式進行各種費用耗損預留，都是精算（所以有長時間遊戲下來耗損超出預期的風險）。應加上程式碼：
+  ```func
+  ;; functions from func stdlib (not presented on mainnet)
+  () raw_reserve(int amount, int mode) impure asm "RAWRESERVE";
+  int get_storage_fee(int workchain, int seconds, int bits, int cells) asm(cells bits seconds workchain) "GETSTORAGEFEE";
+  int my_storage_due() asm "DUEPAYMENT";
+  
+  ;; constants from stdlib
+  ;;; Creates an output action which would reserve exactly x nanograms (if y = 0).
+  const int RESERVE_REGULAR = 0;
+  ;;; Creates an output action which would reserve at most x nanograms (if y = 2).
+  ;;; Bit +2 in y means that the external action does not fail if the specified amount cannot be reserved; instead, all remaining balance is reserved.
+  const int RESERVE_AT_MOST = 2;
+  ;;; in the case of action fail - bounce transaction. No effect if RESERVE_AT_MOST (+2) is used. TVM UPGRADE 2023-07. v3/documentation/tvm/changelog/tvm-upgrade-2023-07#sending-messages
+  const int RESERVE_BOUNCE_ON_ACTION_FAIL = 16;
+  
+  () calculate_and_reserve_at_most_storage_fee(int balance, int msg_value, int workchain, int seconds, int bits, int cells) inline {
+      int on_balance_before_msg = my_ton_balance - msg_value;
+      int min_storage_fee = get_storage_fee(workchain, seconds, bits, cells); ;; can be hardcoded IF CODE OF THE CONTRACT WILL NOT BE UPDATED
+      raw_reserve(max(on_balance_before_msg, min_storage_fee + my_storage_due()), RESERVE_AT_MOST);
+  }
+  ```
+
 ## Project structure
 
 -   `contracts` - source code of all the smart contracts of the project and their dependencies.
